@@ -16,7 +16,7 @@ const clamp = (v, a, b) => Math.min(Math.max(Number.isFinite(v) ? v : a, a), b);
 
 const SVG_UNLOCK = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="7" width="10" height="7"/><path d="M5 7V5a3 3 0 0 1 5.6-1.5"/></svg>`;
 const SVG_LOCK   = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M5 7V5a3 3 0 0 1 6 0v2h2v8H3V7h2zm1.6 0h2.8V5a1.4 1.4 0 0 0-2.8 0v2z"/></svg>`;
-const RED_MSG = '【赤港市公共卫生署提醒】当前已进入红季（5-10月），近海赤潮毒素富集，请广大市民切勿食用无证摊贩售卖的超低价死鱼与贝类，如出现肢体麻木、视野重影或呕吐症状请立即前往中心医院就医，切勿硬扛。';
+const RED_MSG = '【赤港市公共卫生署提醒】当前已进入红季，近海赤潮毒素富集。公共卫生署提醒您：不打捞、不贩卖、不购买，不食用无证摊贩售卖的超低价死鱼与贝类。如出现肢体麻木、视野重影或呕吐症状，请立即前往中心医院就医。';
 
 const state = {
   isOpen: false, tab: 'home', feedChannel: 'all', feedMode: 'active',
