@@ -2,7 +2,11 @@ import { pWin } from './themes.js';
 
 export const META_MARK = '$__META_EXTENSIBLE__$';
 export const FEED_MAX = 15;
-export const CHANNELS = ['内网通报', '官方公告', '新闻电台', '同城招聘', '街区论坛', '暗网悬赏'];
+export const CHANNELS = ['内网通报', '官方公告', '新闻电台', '同城招聘', '网络论坛', '娱乐资讯', '暗网悬赏'];
+export const CH_CLASS = {
+  '内网通报': 'ch-intranet', '官方公告': 'ch-official', '新闻电台': 'ch-radio',
+  '同城招聘': 'ch-jobs', '网络论坛': 'ch-forum', '娱乐资讯': 'ch-ent', '暗网悬赏': 'ch-darknet'
+};
 const TIME_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
 
 export function esc(s) {
@@ -38,16 +42,10 @@ export function readChatMeta() {
 export function writeChatMeta(meta) {
   try {
     if (typeof insertOrAssignVariables === 'function') {
-      insertOrAssignVariables({
-        $ark_feed_pins: meta.pins,
-        $ark_feed_archive: meta.archive,
-        $ark_feed_times: meta.times
-      }, { type: 'chat' });
+      insertOrAssignVariables({ $ark_feed_pins: meta.pins, $ark_feed_archive: meta.archive, $ark_feed_times: meta.times }, { type: 'chat' });
     } else if (typeof getVariables === 'function' && typeof replaceVariables === 'function') {
       const cv = getVariables({ type: 'chat' }) || {};
-      cv.$ark_feed_pins = meta.pins;
-      cv.$ark_feed_archive = meta.archive;
-      cv.$ark_feed_times = meta.times;
+      cv.$ark_feed_pins = meta.pins; cv.$ark_feed_archive = meta.archive; cv.$ark_feed_times = meta.times;
       replaceVariables(cv, { type: 'chat' });
     }
   } catch (e) { console.warn('[特勤处终端] 归档写入失败:', e); }
@@ -127,19 +125,43 @@ export function syncAndTrimFeed() {
       moved.forEach(it => { if (!exist.has(itemKey(it))) { meta.archive.unshift(it); exist.add(itemKey(it)); } });
       dirty = true;
       try {
-        const newVars = { ...latest.fullVars, stat_data: { ...latest.stat, 资讯: kept } };
-        replaceVariables(newVars, { type: 'message', message_id: latest.msgId });
+        replaceVariables({ ...latest.fullVars, stat_data: { ...latest.stat, 资讯: kept } }, { type: 'message', message_id: latest.msgId });
       } catch (e) { console.warn('[特勤处终端] 自动滚存失败:', e); }
     }
   }
   if (dirty) writeChatMeta(meta);
 }
 
+export function toggleFeedPin(item) {
+  const meta = readChatMeta();
+  const k = itemKey(item);
+  const idx = meta.pins.indexOf(k);
+  if (idx !== -1) {
+    meta.pins.splice(idx, 1);
+    writeChatMeta(meta);
+    return false;
+  }
+  meta.pins.push(k);
+  const cur = getLatestStatData();
+  if (item.isStatic && cur.stat && cur.msgId !== null && typeof replaceVariables === 'function') {
+    const list = (cur.stat['资讯'] || []).filter(x => x && typeof x === 'object' && x['标题']);
+    if (!list.some(x => itemKey(x) === k)) {
+      list.push({ 渠道: item['渠道'], 标题: item['标题'], 内容: item['内容'] });
+      if (!meta.times[k] && cur.stat['时间']) meta.times[k] = String(cur.stat['时间']);
+      try {
+        replaceVariables({ ...cur.fullVars, stat_data: { ...cur.stat, 资讯: list } }, { type: 'message', message_id: cur.msgId });
+      } catch (e) { console.warn('[特勤处终端] 常驻条写入 MVU 失败:', e); }
+    }
+  }
+  writeChatMeta(meta);
+  return true;
+}
+
 const getOrder = e => (typeof e?.position?.order === 'number' ? e.position.order : (e?.order ?? e?.insertion_order ?? -1));
 const isEnabled = e => (e?.enabled !== undefined ? !!e.enabled : !e?.disable);
 
 export async function loadWorldbookData() {
-  const res = { roster: [], staticFeed: [] };
+  const res = { roster: [], staticFeed: [], isUT: false };
   if (typeof getCharWorldbookNames !== 'function' || typeof getWorldbook !== 'function') return res;
   try {
     const namesObj = getCharWorldbookNames('current');
@@ -156,8 +178,10 @@ export async function loadWorldbookData() {
     let startOrd = 90, endOrd = 110;
     entries.forEach(e => {
       const c = String(e.content || '');
+      const nm = String(e.name || e.comment || '');
       if (c.includes('<bio:主要角色>')) startOrd = getOrder(e);
       if (c.includes('</bio:主要角色>')) endOrd = getOrder(e);
+      if (isEnabled(e) && (c.includes('<role:i_am_ut>') || nm.includes('user的ut合理化'))) res.isUT = true;
     });
 
     entries.forEach(e => {
@@ -181,14 +205,15 @@ export async function loadWorldbookData() {
         content.split(/^---+$/m).forEach(b => {
           const t = b.trim();
           if (!t) return;
-          const ch = (t.match(/渠道\s*[:：]\s*([^\r\n]+)/) || [])[1];
+          let ch = (t.match(/渠道\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim();
+          if (ch === '街区论坛') ch = '网络论坛';
           const mo = (t.match(/月份\s*[:：]\s*([^\r\n]+)/) || [])[1];
           const di = (t.match(/区块\s*[:：]\s*([^\r\n]+)/) || [])[1];
           const ti = (t.match(/标题\s*[:：]\s*([^\r\n]+)/) || [])[1];
           const co = (t.match(/内容\s*[:：]\s*([\s\S]+)/) || [])[1];
           if (ch && ti && co) {
             res.staticFeed.push({
-              渠道: ch.trim(), 月份: (mo || '全年').trim(), 区块: (di || '全城').trim(),
+              渠道: ch, 月份: (mo || '全年').trim(), 区块: (di || '全城').trim(),
               标题: ti.trim(), 内容: co.trim(), isStatic: true
             });
           }
