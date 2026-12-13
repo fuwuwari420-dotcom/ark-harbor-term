@@ -12,12 +12,8 @@ export const TERMINAL_CSS = `
   transition:transform .22s ease, opacity .22s ease, border-color .2s ease;
 }
 .ark-fab.ark-drag { transition:none; opacity:1; }
-.ark-fab[data-edge="right"]:not(:hover):not(:focus-visible):not(.ark-drag) {
-  transform:translateX(50%); opacity:.45;
-}
-.ark-fab[data-edge="left"]:not(:hover):not(:focus-visible):not(.ark-drag) {
-  transform:translateX(-50%); opacity:.45;
-}
+.ark-fab[data-edge="right"]:not(:hover):not(:focus-visible):not(.ark-drag) { transform:translateX(50%); opacity:.45; }
+.ark-fab[data-edge="left"]:not(:hover):not(:focus-visible):not(.ark-drag) { transform:translateX(-50%); opacity:.45; }
 .ark-fab-m { font-size:11px; font-weight:bold; letter-spacing:.8px; line-height:1.1; }
 .ark-fab-s { font-size:7px; opacity:.72; letter-spacing:.5px; margin-top:1px; }
 .ark-fab-badge {
@@ -28,42 +24,34 @@ export const TERMINAL_CSS = `
 .ark-fab[data-edge="right"] .ark-fab-badge { right:auto; left:-2px; }
 .ark-fab-badge.warn-only { background:#f59e0b; color:#000; }
 
-dialog#ark-term-dlg:not([open]) { display:none !important; }
-dialog#ark-term-dlg[open] {
-  display:block !important;
-  position:fixed !important; inset:0 !important; margin:auto !important; padding:0 !important;
-  border:none !important; background:transparent !important; color:inherit;
-  width:min(calc(100vw - 24px), 440px) !important;
-  height:min(82dvh, 720px) !important;
-  max-width:calc(100vw - 24px) !important;
-  max-height:calc(100dvh - 24px) !important;
-  overflow:visible !important; box-sizing:border-box !important;
+/* 沿用 xipai 方案：全屏遮罩 + 居中/全屏响应式面板 */
+.ark-mask {
+  position:fixed; inset:0; z-index:9985;
+  background:rgba(0,0,0,.62);
+  display:flex; align-items:center; justify-content:center;
+  padding:8px; box-sizing:border-box;
 }
-dialog#ark-term-dlg::backdrop { background:rgba(0,0,0,.68); backdrop-filter:blur(3px); }
-dialog#ark-term-dlg.full[open] {
-  width:100vw !important; height:100dvh !important;
-  max-width:100vw !important; max-height:100dvh !important;
-  margin:0 !important;
-}
-dialog#ark-term-dlg.full::backdrop { background:#050505; }
-
-#ark-term-shell {
+.ark-panel {
   --ark-bg:#050505; --ark-txt:#a0a0a0; --ark-hi:#ffffff; --ark-dim:#555555;
   --ark-acc:#00f3ff; --ark-brd:#333333; --ark-tint:rgba(0,0,0,0.12);
   --ark-anc-bg:rgba(0,243,255,0.03); --ark-anc-bd:rgba(0,243,255,0.3);
-  width:100%; height:100%;
+  width:min(460px, 100%); height:min(740px, 100%); max-height:min(740px, 100%);
+  display:flex; flex-direction:column; overflow:hidden; position:relative;
   background:var(--ark-bg); color:var(--ark-txt);
-  border:1px solid var(--ark-brd); border-top:3px solid var(--ark-acc);
+  border:1px solid var(--ark-brd); border-top:3px solid var(--ark-acc); border-radius:6px;
   font-family:Consolas,Monaco,'PingFang SC','Microsoft YaHei',monospace;
-  font-size:14px; display:flex; flex-direction:column; position:relative; overflow:hidden;
-  box-shadow:0 20px 56px rgba(0,0,0,.78);
+  font-size:14px; box-shadow:0 18px 48px rgba(0,0,0,.75);
 }
-dialog#ark-term-dlg.full #ark-term-shell {
-  border-left:none; border-right:none; border-bottom:none; box-shadow:none;
-  padding-top:env(safe-area-inset-top, 0px); padding-bottom:env(safe-area-inset-bottom, 0px);
+.ark-mask.ark-full { padding:0; }
+.ark-mask.ark-full .ark-panel {
+  width:100%; height:100%; max-height:100dvh;
+  border-radius:0; border-left:0; border-right:0; border-bottom:0;
 }
-#ark-term-shell * { box-sizing:border-box; }
-#ark-term-shell .ark-scan {
+.ark-mask.ark-win { padding:14px 10px; }
+.ark-mask.ark-win .ark-panel { width:min(440px, 100%); height:min(680px, 82dvh); max-height:82dvh; }
+
+.ark-panel * { box-sizing:border-box; }
+.ark-panel .ark-scan {
   position:absolute; inset:0; pointer-events:none; z-index:1;
   background:linear-gradient(rgba(0,0,0,0) 50%, var(--ark-tint) 50%); background-size:100% 2px;
 }
