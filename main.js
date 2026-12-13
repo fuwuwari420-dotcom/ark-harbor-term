@@ -16,7 +16,7 @@ const doc = topWin.document;
 
 const POS_KEY = 'ark_fab_pos_v1';
 const BOOT_KEY = 'ark_boot_day_v1';
-const W = 50, H = 50, EDGE = 42;
+const W = 50, H = 50, EDGE = 45;
 const clamp = (v, a, b) => {
   const n = Number(v);
   return Number.isFinite(n) ? Math.min(Math.max(n, a), b) : a;
@@ -26,15 +26,58 @@ const SVG_UNLOCK = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" s
 const SVG_LOCK   = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M5 7V5a3 3 0 0 1 6 0v2h2v8H3V7h2zm1.6 0h2.8V5a1.4 1.4 0 0 0-2.8 0v2z"/></svg>`;
 const RED_MSG = '【赤港市公共卫生署提醒】当前已进入红季，近海赤潮毒素富集。公共卫生署提醒您：不打捞、不贩卖、不购买，不食用无证摊贩售卖的超低价死鱼与贝类。如出现肢体麻木、视野重影或呕吐症状，请立即前往中心医院就医。';
 
+// 内嵌强制修复补丁：废除 inset:0 坍缩，移除手机 :hover 卡死
+const FIX_CSS = `
+#ark-term-fab {
+  position:fixed !important; z-index:2147483000 !important;
+  width:50px !important; height:50px !important; border-radius:50% !important;
+  right:auto !important; bottom:auto !important; margin:0 !important;
+  transform:translateX(0) !important; opacity:1 !important;
+  transition:transform .22s ease, opacity .22s ease !important;
+}
+#ark-term-fab.ark-drag { transition:none !important; transform:translateX(0) !important; opacity:1 !important; }
+#ark-term-fab[data-edge="right"][data-tucked="1"]:not(.ark-drag) { transform:translateX(50%) !important; opacity:.45 !important; }
+#ark-term-fab[data-edge="left"][data-tucked="1"]:not(.ark-drag) { transform:translateX(-50%) !important; opacity:.45 !important; }
+#ark-term-mask {
+  position:fixed !important; top:0px !important; left:0px !important;
+  right:auto !important; bottom:auto !important; inset:auto !important;
+  margin:0 !important; transform:none !important; z-index:2147483010 !important;
+  background:rgba(0,0,0,.62); display:none; align-items:center; justify-content:center; padding:8px;
+}
+#ark-term-mask.open { display:flex !important; }
+#ark-term-mask.float-mode { background:transparent !important; pointer-events:none !important; padding:0 !important; }
+#ark-term-mask.float-mode.open { display:block !important; }
+#ark-term-shell {
+  width:min(500px, 100%) !important; height:min(760px, 90%) !important; max-height:90% !important;
+}
+@media (max-width: 600px) {
+  #ark-term-mask:not(.float-mode) { padding:0 !important; }
+  #ark-term-mask:not(.float-mode) #ark-term-shell {
+    width:100% !important; height:100% !important; max-height:100% !important;
+    border-left:0 !important; border-right:0 !important; border-bottom:0 !important;
+  }
+}
+#ark-term-mask.full-mode { padding:0 !important; }
+#ark-term-mask.full-mode #ark-term-shell {
+  width:100% !important; height:100% !important; max-width:none !important; max-height:100% !important;
+}
+`;
+
 const state = {
   isOpen: false, tab: 'home', feedChannel: 'all', feedMode: 'active',
   roster: [], staticFeed: [], isUT: false, wbLoaded: false,
   diagnostics: [], pings: {}, netPing: 14, _feedView: [], _bootTimers: [],
-  _scheduleTuck: null, _cancelTuck: null
+  _scheduleTuck: null, _cancelTuck: null, _syncViewport: null
 };
 
 const isOffDuty = stat => /下班|休假/.test(String(stat?.['执勤状态'] || ''));
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+
+function getViewport() {
+  const vw = Math.max(topWin.innerWidth || doc.documentElement.clientWidth || 360, 240);
+  const vh = Math.max(topWin.innerHeight || doc.documentElement.clientHeight || 640, 320);
+  return { vw, vh };
+}
 
 function randPing(isMira) {
   const r = Math.random();
@@ -54,13 +97,13 @@ function readPos() {
     const x = Number(r?.x ?? r?.横);
     const y = Number(r?.y ?? r?.纵);
     if (Number.isFinite(x) && Number.isFinite(y)) {
-      return { x: clamp(x, 0, 1), y: clamp(y, 0.06, 0.92) };
+      return { x: clamp(x, 0, 1), y: clamp(y, 0.08, 0.9) };
     }
   } catch {}
   return { x: 1, y: 0.62 };
 }
 function savePos(pos) {
-  const clean = { x: clamp(pos.x, 0, 1), y: clamp(pos.y, 0.06, 0.92) };
+  const clean = { x: clamp(pos.x, 0, 1), y: clamp(pos.y, 0.08, 0.9) };
   try { topWin.localStorage.setItem(POS_KEY, JSON.stringify(clean)); } catch {}
   try { if (typeof updateVariablesWith === 'function') updateVariablesWith(v => { v.ark_fab_pos = clean; return v; }, { type: 'global' }); } catch {}
 }
@@ -87,14 +130,17 @@ function applyThemeAndFont() {
 function applyViewMode(mode) {
   const mask = doc.getElementById('ark-term-mask'), sh = doc.getElementById('ark-term-shell');
   if (!mask || !sh) return;
+  state._syncViewport?.();
   mask.classList.remove('float-mode', 'full-mode');
   if (mode === 'float') {
     mask.classList.add('float-mode');
     if (!sh.style.width) {
-      const vw = topWin.innerWidth || 360, vh = topWin.innerHeight || 640;
-      const w = Math.min(400, vw - 24), h = Math.min(580, vh - 90);
-      sh.style.width = w + 'px'; sh.style.height = h + 'px';
-      sh.style.left = Math.max(12, vw - w - 16) + 'px'; sh.style.top = '58px';
+      const { vw, vh } = getViewport();
+      const w = Math.min(400, vw - 24), h = Math.min(560, vh - 90);
+      sh.style.setProperty('width', w + 'px', 'important');
+      sh.style.setProperty('height', h + 'px', 'important');
+      sh.style.left = Math.max(12, vw - w - 16) + 'px';
+      sh.style.top = '54px';
     }
   } else {
     if (mode === 'full') mask.classList.add('full-mode');
@@ -161,7 +207,8 @@ async function openTerminal() {
   applyViewMode(cfg.viewMode);
   const mask = doc.getElementById('ark-term-mask');
   if (mask) {
-    if (mask.parentNode !== doc.body || doc.body.lastElementChild !== mask) doc.body.appendChild(mask);
+    if (doc.body.lastElementChild !== mask) doc.body.appendChild(mask);
+    state._syncViewport?.();
     mask.classList.add('open');
   }
   renderAll();
@@ -383,12 +430,12 @@ function renderAll() {
 
 function mount() {
   if (!doc || !doc.body) return;
-  ['ark-term-style', 'ark-term-fab', 'ark-term-mask'].forEach(id => doc.getElementById(id)?.remove());
+  ['ark-term-style', 'ark-term-fab', 'ark-term-mask', 'ark-term-backdrop'].forEach(id => doc.getElementById(id)?.remove());
   doc.querySelectorAll('body > .ark-fab').forEach(el => el.remove());
 
   const styleEl = doc.createElement('style');
   styleEl.id = 'ark-term-style';
-  styleEl.textContent = TERMINAL_CSS + `\n#ark-term-fab{z-index:2147483000!important;}#ark-term-mask{z-index:2147483010!important;}`;
+  styleEl.textContent = TERMINAL_CSS + '\n' + FIX_CSS;
   doc.head.appendChild(styleEl);
 
   const fab = doc.createElement('div');
@@ -404,6 +451,17 @@ function mount() {
   mask.innerHTML = '<div id="ark-term-shell"><div class="ark-scan"></div><div id="ark-boot-overlay"></div><div class="ark-top" id="arkDragBar"><div class="ark-top-title">Ark Harbor Public Safety Bureau</div><div class="ark-top-acts"><button class="ark-ibtn" id="arkTopSysBtn" style="display:none;"><span class="ark-led-orb ok" id="arkTopLed"></span><span>SYS</span></button><button class="ark-ibtn" id="arkCloseBtn">[×]</button></div></div><div class="ark-body" id="arkTermBody"></div><div class="ark-nav" id="arkTermNav"></div><div id="ark-resize-grip"></div></div>';
   doc.body.appendChild(mask);
 
+  // 强制按屏幕真实像素锁死遮罩宽高，彻底绕过酒馆 html transform 高度坍缩
+  function syncViewport() {
+    const { vw, vh } = getViewport();
+    mask.style.setProperty('top', '0px', 'important');
+    mask.style.setProperty('left', '0px', 'important');
+    mask.style.setProperty('width', vw + 'px', 'important');
+    mask.style.setProperty('height', vh + 'px', 'important');
+  }
+  state._syncViewport = syncViewport;
+  syncViewport();
+
   mask.addEventListener('click', e => { if (e.target === mask) closeTerminal(); });
   doc.getElementById('ark-boot-overlay')?.addEventListener('click', skipBoot);
   doc.getElementById('arkCloseBtn')?.addEventListener('click', closeTerminal);
@@ -418,8 +476,9 @@ function mount() {
   });
   dBar?.addEventListener('pointermove', e => {
     if (!wd) return;
-    sh.style.left = clamp(wd.l + e.clientX - wd.sx, 0, Math.max((topWin.innerWidth || 360) - 80, 0)) + 'px';
-    sh.style.top = clamp(wd.t + e.clientY - wd.sy, 0, Math.max((topWin.innerHeight || 640) - 60, 0)) + 'px';
+    const { vw, vh } = getViewport();
+    sh.style.left = clamp(wd.l + e.clientX - wd.sx, 0, Math.max(vw - 80, 0)) + 'px';
+    sh.style.top = clamp(wd.t + e.clientY - wd.sy, 0, Math.max(vh - 60, 0)) + 'px';
   });
   dBar?.addEventListener('pointerup', () => wd = null); dBar?.addEventListener('pointercancel', () => wd = null);
   grip?.addEventListener('pointerdown', e => {
@@ -430,16 +489,16 @@ function mount() {
   });
   grip?.addEventListener('pointermove', e => {
     if (!wr) return;
-    sh.style.width = clamp(wr.w + e.clientX - wr.sx, 290, Math.max((topWin.innerWidth || 360) - 16, 290)) + 'px';
-    sh.style.height = clamp(wr.h + e.clientY - wr.sy, 360, Math.max((topWin.innerHeight || 640) - 24, 360)) + 'px';
+    const { vw, vh } = getViewport();
+    sh.style.setProperty('width', clamp(wr.w + e.clientX - wr.sx, 290, Math.max(vw - 12, 290)) + 'px', 'important');
+    sh.style.setProperty('height', clamp(wr.h + e.clientY - wr.sy, 360, Math.max(vh - 20, 360)) + 'px', 'important');
   });
   grip?.addEventListener('pointerup', () => wr = null); grip?.addEventListener('pointercancel', () => wr = null);
 
-  // 悬浮球纯数值坐标跟手 + 边缘磁吸 + 1.2秒拖拽贴边收起 / 15秒无操作收起
+  // 悬浮球：拖到边上松手立刻收成半圆；平时唤醒后 15 秒无操作自动收成半圆
   let curLeft = 0, curTop = 220, tuckTimer = null;
   function getBounds() {
-    const vw = Math.max(topWin.innerWidth || doc.documentElement.clientWidth || 360, 200);
-    const vh = Math.max(topWin.innerHeight || doc.documentElement.clientHeight || 640, 240);
+    const { vw, vh } = getViewport();
     return { maxW: Math.max(vw - W, 0), maxH: Math.max(vh - H, 60) };
   }
   function cancelTuck() {
@@ -450,6 +509,10 @@ function mount() {
     cancelTuck();
     const edge = fab.getAttribute('data-edge');
     if (state.isOpen || (edge !== 'left' && edge !== 'right')) return;
+    if (ms <= 200) {
+      fab.setAttribute('data-tucked', '1');
+      return;
+    }
     tuckTimer = setTimeout(() => {
       const curEdge = fab.getAttribute('data-edge');
       if (!state.isOpen && (curEdge === 'left' || curEdge === 'right')) {
@@ -463,19 +526,18 @@ function mount() {
   function applyBallPos(nx, ny, snap) {
     const { maxW, maxH } = getBounds();
     curLeft = clamp(nx, 0, maxW);
-    curTop = clamp(ny, 14, Math.max(maxH - 14, 14));
+    curTop = clamp(ny, 16, Math.max(maxH - 16, 16));
     if (snap) {
       if (curLeft <= EDGE) { curLeft = 0; fab.setAttribute('data-edge', 'left'); }
       else if (curLeft >= maxW - EDGE) { curLeft = maxW; fab.setAttribute('data-edge', 'right'); }
       else { fab.setAttribute('data-edge', 'none'); }
     }
-    fab.style.left = curLeft + 'px';
-    fab.style.top = curTop + 'px';
-    fab.style.right = 'auto';
-    fab.style.bottom = 'auto';
+    fab.style.setProperty('left', curLeft + 'px', 'important');
+    fab.style.setProperty('top', curTop + 'px', 'important');
   }
 
   function place() {
+    syncViewport();
     const pos = readPos(), { maxW, maxH } = getBounds();
     applyBallPos(pos.x * maxW, pos.y * maxH, true);
     scheduleTuck(15000);
@@ -485,7 +547,7 @@ function mount() {
   fab.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     cancelTuck();
-    thresh = e.pointerType === 'mouse' ? 6 : 10;
+    thresh = e.pointerType === 'mouse' ? 5 : 8;
     start = { x: e.clientX, y: e.clientY, l: curLeft, t: curTop };
     dragged = false;
     try { fab.setPointerCapture(e.pointerId); } catch {}
@@ -515,8 +577,8 @@ function mount() {
     applyBallPos(curLeft, curTop, true);
     const { maxW, maxH } = getBounds();
     savePos({ x: curLeft / Math.max(maxW, 1), y: curTop / Math.max(maxH, 1) });
-    // 手动拖到边缘松手后 1.2 秒立刻灵敏收起
-    scheduleTuck(1200);
+    // 手动拖到侧边松手 → 立刻收成半透明半圆！
+    scheduleTuck(80);
   }
   fab.addEventListener('pointerup', endDrag);
   fab.addEventListener('pointercancel', endDrag);
