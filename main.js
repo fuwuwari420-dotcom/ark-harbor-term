@@ -6,17 +6,17 @@ import {
   syncAndTrimFeed, toggleFeedPin, loadWorldbookData, matchMonth, extractDistrict, auditMessage
 } from './core.js';
 
-const TERM_VER = 'v1.0';
+const TERM_VER = 'v1.1';
 const $p = pWin.$ || window.$;
 const doc = pWin.document;
 const POS_KEY = 'ark_fab_pos_v1';
 const BOOT_KEY = 'ark_boot_day_v1';
 const W = 50, H = 50, EDGE = 28, TUCK_MS = 15000;
-const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
+const clamp = (v, a, b) => Math.min(Math.max(Number.isFinite(v) ? v : a, a), b);
 
 const SVG_UNLOCK = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="7" width="10" height="7"/><path d="M5 7V5a3 3 0 0 1 5.6-1.5"/></svg>`;
 const SVG_LOCK   = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M5 7V5a3 3 0 0 1 6 0v2h2v8H3V7h2zm1.6 0h2.8V5a1.4 1.4 0 0 0-2.8 0v2z"/></svg>`;
-const RED_MSG = '【赤港市公共卫生署提醒】当前已进入红季，近海赤潮毒素富集。公共卫生署提醒您：不打捞、不贩卖、不购买，不食用无证摊贩售卖的超低价死鱼与贝类。如出现肢体麻木、视野重影或呕吐症状，请立即前往中心医院就医。';
+const RED_MSG = '【赤港市公共卫生署提醒】当前已进入红季（5-10月），近海赤潮毒素富集，请广大市民切勿食用无证摊贩售卖的超低价死鱼与贝类，如出现肢体麻木、视野重影或呕吐症状请立即前往中心医院就医，切勿硬扛。';
 
 const state = {
   isOpen: false, tab: 'home', feedChannel: 'all', feedMode: 'active',
@@ -41,7 +41,15 @@ function rollPings() {
 }
 
 function readPos() {
-  try { const r = pWin.localStorage.getItem(POS_KEY); if (r) return JSON.parse(r); } catch {}
+  try {
+    const r = pWin.localStorage.getItem(POS_KEY);
+    if (r) {
+      const o = JSON.parse(r);
+      const x = Number(o?.x ?? o?.横);
+      const y = Number(o?.y ?? o?.纵);
+      if (Number.isFinite(x) && Number.isFinite(y)) return { x: clamp(x, 0, 1), y: clamp(y, 0, 1) };
+    }
+  } catch {}
   return { x: 1, y: 0.62 };
 }
 function savePos(pos) {
@@ -60,7 +68,7 @@ function applyThemeAndFont() {
     sh.dataset.tone = detectTone(t);
     sh.style.fontSize = (Number(cfg.termFontSize) || 14) + 'px';
   }
-  const fab = doc.querySelector('body > .ark-fab');
+  const fab = doc.querySelector('.ark-fab');
   if (fab) {
     fab.style.setProperty('--ark-bg', t['--ark-bg']);
     fab.style.setProperty('--ark-acc', t['--ark-acc']);
@@ -362,12 +370,12 @@ function renderAll() {
 }
 
 function mount() {
-  if (!$p) return;
-  $p('#ark-term-style, body > .ark-fab, #ark-term-mask').remove();
-  $p(`<style id="ark-term-style">${TERMINAL_CSS}</style>`).appendTo('head');
+  if (!$p || !doc?.body) return;
+  $p('#ark-term-style, .ark-fab, #ark-term-mask', doc).remove();
+  $p(`<style id="ark-term-style">${TERMINAL_CSS}</style>`).appendTo(doc.head);
 
-  const $fab = $p('<div class="ark-fab" role="button" tabindex="0" aria-label="打开特勤处干员终端"><span class="ark-fab-dot" id="arkFabDot"></span><span class="ark-fab-m">PSB</span><span class="ark-fab-s">TERM</span></div>').appendTo('body');
-  const $mask = $p('<div id="ark-term-mask"><div id="ark-term-shell"><div class="ark-scan"></div><div id="ark-boot-overlay"></div><div class="ark-top" id="arkDragBar"><div class="ark-top-title">Ark Harbor Public Safety Bureau</div><div class="ark-top-acts"><button class="ark-ibtn" id="arkTopSysBtn" style="display:none;"><span class="ark-led-orb ok" id="arkTopLed"></span><span>SYS</span></button><button class="ark-ibtn" id="arkCloseBtn">[×]</button></div></div><div class="ark-body" id="arkTermBody"></div><div class="ark-nav" id="arkTermNav"></div><div id="ark-resize-grip"></div></div></div>').appendTo('body');
+  const $fab = $p('<div class="ark-fab" role="button" tabindex="0" aria-label="打开特勤处干员终端"><span class="ark-fab-dot" id="arkFabDot"></span><span class="ark-fab-m">PSB</span><span class="ark-fab-s">TERM</span></div>').appendTo(doc.body);
+  const $mask = $p('<div id="ark-term-mask"><div id="ark-term-shell"><div class="ark-scan"></div><div id="ark-boot-overlay"></div><div class="ark-top" id="arkDragBar"><div class="ark-top-title">Ark Harbor Public Safety Bureau</div><div class="ark-top-acts"><button class="ark-ibtn" id="arkTopSysBtn" style="display:none;"><span class="ark-led-orb ok" id="arkTopLed"></span><span>SYS</span></button><button class="ark-ibtn" id="arkCloseBtn">[×]</button></div></div><div class="ark-body" id="arkTermBody"></div><div class="ark-nav" id="arkTermNav"></div><div id="ark-resize-grip"></div></div></div>').appendTo(doc.body);
 
   $mask.on('click', e => { if (e.target === $mask[0]) closeTerminal(); });
   doc.getElementById('ark-boot-overlay')?.addEventListener('click', skipBoot);
@@ -400,7 +408,6 @@ function mount() {
   });
   grip?.addEventListener('pointerup', () => wr = null); grip?.addEventListener('pointercancel', () => wr = null);
 
-  // 悬浮球：宽容吸边 + 15秒无操作且在最侧边自动半圆收纳
   const el = $fab[0];
   let tuckTimer = null;
   function cancelTuck() { clearTimeout(tuckTimer); tuckTimer = null; $fab.attr('data-tucked', '0'); }
@@ -425,7 +432,12 @@ function mount() {
   }
   function place() {
     const pos = readPos(), maxW = Math.max(pWin.innerWidth - W, 0), maxH = Math.max(pWin.innerHeight - H, 0);
-    $fab.css({ left: clamp(pos.x * maxW, 0, maxW) + 'px', top: clamp(pos.y * maxH, 4, Math.max(maxH - 4, 4)) + 'px' });
+    $fab.css({
+      left: clamp(pos.x * maxW, 0, maxW) + 'px',
+      top: clamp(pos.y * maxH, 4, Math.max(maxH - 4, 4)) + 'px',
+      right: 'auto',
+      bottom: 'auto'
+    });
     markEdge();
     scheduleTuck();
   }
@@ -455,38 +467,4 @@ function mount() {
     savePos({ x: clamp(r.left / Math.max(pWin.innerWidth - W, 1), 0, 1), y: clamp(r.top / Math.max(pWin.innerHeight - H, 1), 0, 1) });
     scheduleTuck();
   }
-  el.addEventListener('pointerup', endDrag); el.addEventListener('pointercancel', endDrag);
-  el.addEventListener('click', () => { if (dragged) { dragged = false; return; } if (Date.now() - justOpened < 800) return; openTerminal(); });
-
-  const pingTimer = setInterval(() => {
-    if (!state.isOpen || state.isUT) return;
-    state.netPing = Math.max(4, state.netPing + Math.floor(Math.random() * 9) - 4);
-    doc.querySelectorAll('.ark-live-ping').forEach(el => { el.textContent = `PING: ${state.netPing}ms`; });
-  }, 3500);
-
-  place(); applyThemeAndFont(); updateAlerts(); ensureWB(false);
-  pWin.addEventListener('resize', place);
-  window.addEventListener('pagehide', () => { cancelTuck(); clearInterval(pingTimer); pWin.removeEventListener('resize', place); $p('#ark-term-style, body > .ark-fab, #ark-term-mask').remove(); });
-}
-
-$p(mount);
-
-if (typeof eventOn === 'function') {
-  eventOn('mag_command_parsed', (v, c, msg) => {
-    state.diagnostics = auditMessage(msg);
-    updateAlerts();
-    const errs = state.diagnostics.filter(d => d.level === 'error').length;
-    const warns = state.diagnostics.filter(d => d.level === 'warn').length;
-    if (errs) popToast('error', `❌ 发现 ${errs} 处结构错误，点开悬浮球直接查看建议`);
-    else if (warns) popToast('warning', `⚠️ 发现 ${warns} 处不规范，点开悬浮球查看详情`);
-    if (state.isOpen) renderAll();
-  });
-  eventOn('mag_variable_update_ended', () => { syncAndTrimFeed(); if (state.isOpen) renderAll(); });
-  eventOn('mag_variable_initialized', () => { syncAndTrimFeed(); if (state.isOpen) renderAll(); });
-  eventOn('ark_config_changed', () => { applyThemeAndFont(); if (state.isOpen) renderAll(); });
-  if (typeof tavern_events !== 'undefined') {
-    ['CHAT_CHANGED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED', 'MESSAGE_EDITED'].forEach(ev => {
-      if (tavern_events[ev]) eventOn(tavern_events[ev], () => { if (ev === 'CHAT_CHANGED') { state.diagnostics = []; state.wbLoaded = false; } updateAlerts(); if (state.isOpen) renderAll(); });
-    });
-  }
-}
+  el.addEventListener('pointerup', endDrag); el.addEventListener('pointercancel
