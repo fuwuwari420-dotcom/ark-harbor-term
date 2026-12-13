@@ -74,9 +74,13 @@ const isOffDuty = stat => /下班|休假/.test(String(stat?.['执勤状态'] || 
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
 
 function getViewport() {
-  const vw = Math.max(topWin.innerWidth || doc.documentElement.clientWidth || 360, 240);
-  const vh = Math.max(topWin.innerHeight || doc.documentElement.clientHeight || 640, 320);
-  return { vw, vh };
+  // visualViewport 能反映手机浏览器当前真正可见的区域；桌面端则回退到 innerWidth/innerHeight。
+  const vv = topWin.visualViewport;
+  const vw = Math.max(vv?.width || topWin.innerWidth || doc.documentElement.clientWidth || 360, 240);
+  const vh = Math.max(vv?.height || topWin.innerHeight || doc.documentElement.clientHeight || 640, 320);
+  const left = vv?.offsetLeft || 0;
+  const top = vv?.offsetTop || 0;
+  return { vw, vh, left, top };
 }
 
 function randPing(isMira) {
@@ -207,7 +211,8 @@ async function openTerminal() {
   applyViewMode(cfg.viewMode);
   const mask = doc.getElementById('ark-term-mask');
   if (mask) {
-    if (doc.body.lastElementChild !== mask) doc.body.appendChild(mask);
+    // 遮罩固定挂在 html 根节点，避免 body 的高度或 transform 影响 fixed 定位。
+    if (mask.parentElement !== doc.documentElement) doc.documentElement.appendChild(mask);
     state._syncViewport?.();
     mask.classList.add('open');
   }
@@ -449,18 +454,32 @@ function mount() {
   const mask = doc.createElement('div');
   mask.id = 'ark-term-mask';
   mask.innerHTML = '<div id="ark-term-shell"><div class="ark-scan"></div><div id="ark-boot-overlay"></div><div class="ark-top" id="arkDragBar"><div class="ark-top-title">Ark Harbor Public Safety Bureau</div><div class="ark-top-acts"><button class="ark-ibtn" id="arkTopSysBtn" style="display:none;"><span class="ark-led-orb ok" id="arkTopLed"></span><span>SYS</span></button><button class="ark-ibtn" id="arkCloseBtn">[×]</button></div></div><div class="ark-body" id="arkTermBody"></div><div class="ark-nav" id="arkTermNav"></div><div id="ark-resize-grip"></div></div>';
-  doc.body.appendChild(mask);
+  // 遮罩挂到 html 根节点，而不是 body：避免 body 的高度、transform 或滚动状态
+  // 改变 position:fixed 的定位参照，导致居中面板只落在屏幕的一部分。
+  doc.documentElement.appendChild(mask);
 
-  // 强制按屏幕真实像素锁死遮罩宽高，彻底绕过酒馆 html transform 高度坍缩
+  // 按当前可视视口同步遮罩的位置和尺寸。
   function syncViewport() {
-    const { vw, vh } = getViewport();
-    mask.style.setProperty('top', '0px', 'important');
-    mask.style.setProperty('left', '0px', 'important');
+    const { vw, vh, left, top } = getViewport();
+    mask.style.setProperty('position', 'fixed', 'important');
+    mask.style.setProperty('top', top + 'px', 'important');
+    mask.style.setProperty('left', left + 'px', 'important');
+    mask.style.setProperty('right', 'auto', 'important');
+    mask.style.setProperty('bottom', 'auto', 'important');
+    mask.style.setProperty('inset', 'auto', 'important');
     mask.style.setProperty('width', vw + 'px', 'important');
     mask.style.setProperty('height', vh + 'px', 'important');
+    mask.style.setProperty('max-width', 'none', 'important');
+    mask.style.setProperty('max-height', 'none', 'important');
+    mask.style.setProperty('box-sizing', 'border-box', 'important');
   }
   state._syncViewport = syncViewport;
   syncViewport();
+
+  const handleViewportChange = () => {
+    syncViewport();
+    place();
+  };
 
   mask.addEventListener('click', e => { if (e.target === mask) closeTerminal(); });
   doc.getElementById('ark-boot-overlay')?.addEventListener('click', skipBoot);
@@ -595,9 +614,15 @@ function mount() {
   }, 3500);
 
   place(); applyThemeAndFont(); updateAlerts(); ensureWB(false);
-  topWin.addEventListener('resize', place);
+  topWin.addEventListener('resize', handleViewportChange);
+  topWin.visualViewport?.addEventListener('resize', handleViewportChange);
+  topWin.visualViewport?.addEventListener('scroll', syncViewport);
   window.addEventListener('pagehide', () => {
-    cancelTuck(); clearInterval(pingTimer); topWin.removeEventListener('resize', place);
+    cancelTuck();
+    clearInterval(pingTimer);
+    topWin.removeEventListener('resize', handleViewportChange);
+    topWin.visualViewport?.removeEventListener('resize', handleViewportChange);
+    topWin.visualViewport?.removeEventListener('scroll', syncViewport);
     ['ark-term-style', 'ark-term-fab', 'ark-term-mask'].forEach(id => doc.getElementById(id)?.remove());
   });
 }
