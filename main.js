@@ -17,7 +17,7 @@ const doc = topWin.document;
 const POS_KEY = 'ark_fab_pos_v1';
 const FLOAT_SIZE_KEY = 'ark_term_float_size_v1';
 const BOOT_KEY = 'ark_boot_chat_day_v2';
-const W = 50, H = 50, EDGE = 50;
+const W = 50, H = 50, EDGE = 35;
 const clamp = (v, a, b) => {
   const n = Number(v);
   return Number.isFinite(n) ? Math.min(Math.max(n, a), b) : a;
@@ -292,6 +292,11 @@ function maybeRunDailyBoot(cfg) {
 }
 
 async function openTerminal() {
+  // 同一轮触摸可能同时产生 pointerup/click，或在异步初始化期间再次触发。
+  // 只允许一次打开流程，避免面板重复初始化、闪烁和连续点击才能展开。
+  if (state.isOpen || state._openingTerminal) return;
+  state._openingTerminal = true;
+  try {
   const animateFromBall = state._openFromTucked === true && loadCfg().viewMode === 'float';
   const openingBallRect = state._tuckedBallRect || null;
   state._openFromTucked = false;
@@ -344,6 +349,9 @@ async function openTerminal() {
     }
   }
   maybeRunDailyBoot(cfg);
+  } finally {
+    state._openingTerminal = false;
+  }
 }
 function closeTerminal() {
   const cfg = loadCfg();
@@ -656,8 +664,24 @@ function mount() {
     try { dBar.releasePointerCapture(e.pointerId); } catch {}
     if (!drag.moved || e.type !== 'pointerup' || loadCfg().viewMode !== 'float') return;
 
-    // 浮窗拖到角落只改变浮窗本身的位置；不再联动移动悬浮球或自动关闭。
-    return;
+    // 拖到任意屏幕角落仍然关闭弹窗；只隐藏弹窗，不改变悬浮球的位置。
+    const vp = getViewport();
+    const rc = sh.getBoundingClientRect();
+    const leftGap = rc.left - vp.left;
+    const rightGap = vp.left + vp.vw - rc.right;
+    const topGap = rc.top - vp.top;
+    const bottomGap = vp.top + vp.vh - rc.bottom;
+    const cornerThreshold = 54;
+    const nearLeft = leftGap <= cornerThreshold;
+    const nearRight = rightGap <= cornerThreshold;
+    const nearTop = topGap <= cornerThreshold;
+    const nearBottom = bottomGap <= cornerThreshold;
+    const atCorner = (nearTop || nearBottom) && (nearLeft || nearRight);
+    if (!atCorner) return;
+
+    closeTerminal();
+    // 保留悬浮球现有坐标；只切换为收起外观。
+    fab.setAttribute('data-tucked', '1');
   };
   dBar?.addEventListener('pointerup', finishFloatDrag);
   dBar?.addEventListener('pointercancel', e => { if (wd?.pointerId === e.pointerId) wd = null; });
@@ -744,7 +768,7 @@ function mount() {
     scheduleTuck(10000);
   }
 
-  let start = null, dragged = false, thresh = 6, justOpened = 0;
+  let start = null, dragged = false, thresh = 6;
   fab.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     state._openFromTucked = fab.getAttribute('data-tucked') === '1';
@@ -772,11 +796,14 @@ function mount() {
     fab.classList.remove('ark-drag');
     try { fab.releasePointerCapture(e.pointerId); } catch {}
     if (!dragged) {
-      if (e.type === 'pointerup' && e.pointerType !== 'mouse') {
-        justOpened = Date.now(); openTerminal();
-      } else {
+      if (e.type !== 'pointerup') {
+        // pointercancel 不应触发打开；清理本次按下时缓存的展开锚点。
+        state._openFromTucked = false;
+        state._tuckedBallRect = null;
         scheduleTuck(10000);
       }
+      // 统一由 click 事件打开终端，避免触屏 pointerup 与合成 click
+      // 重复触发 openTerminal，造成第一次无响应或连续闪烁。
       return;
     }
     applyBallPos(curLeft, curTop, true);
@@ -789,7 +816,6 @@ function mount() {
   fab.addEventListener('pointercancel', endDrag);
   fab.addEventListener('click', () => {
     if (dragged) { dragged = false; return; }
-    if (Date.now() - justOpened < 800) return;
     openTerminal();
   });
 
