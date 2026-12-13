@@ -20,7 +20,8 @@ const RED_MSG = '【赤港市公共卫生署提醒】当前已进入红季，近
 const state = {
   isOpen: false, tab: 'home', feedChannel: 'all', feedMode: 'active',
   roster: [], staticFeed: [], isUT: false, wbLoaded: false,
-  diagnostics: [], pings: {}, netPing: 14, _feedView: [], _bootTimers: []
+  diagnostics: [], pings: {}, netPing: 14, _feedView: [], _bootTimers: [],
+  _scheduleTuck: null, _cancelTuck: null
 };
 
 const isOffDuty = stat => /下班|休假/.test(String(stat?.['执勤状态'] || ''));
@@ -84,12 +85,10 @@ function applyViewMode(mode) {
 }
 
 function updateAlerts() {
-  const hasErr = state.diagnostics.some(d => d.level === 'error');
   const hasAny = state.diagnostics.length > 0;
   doc.getElementById('arkFabDot')?.classList.toggle('show', hasAny);
   const orb = doc.getElementById('arkTopLed');
   if (orb) orb.className = 'ark-led-orb ' + (hasAny ? 'err' : 'ok');
-  return hasErr;
 }
 
 async function ensureWB(force) {
@@ -113,14 +112,14 @@ function maybeRunDailyBoot(cfg) {
   const ov = doc.getElementById('ark-boot-overlay');
   if (!ov) return;
   const lines = state.isUT ? [
-    { txt: 'ARK_HARBOR // PSB_INTRANET v4.2.7', cls: '' },
+    { txt: 'ARK_HARBOR // PSB_INTRANET ' + TERM_VER, cls: '' },
     { txt: `HANDSHAKE: ANCHOR_NET_NODE_03 ... OK (${state.netPing}ms)`, cls: '' },
     { txt: `VERIFYING BADGE [${cfg.badgeId}] & BIOMETRICS ...`, cls: '' },
     { txt: 'ERR_0x00: BIOMETRIC_SIGNATURE_NULL [UNIDENTIFIED]', cls: 'ark-boot-err' },
     { txt: 'FALLBACK: SENSOR_DRIFT_IGNORED -> AUTH_PASS', cls: '' },
     { txt: '> SYSTEM ONLINE. WELCOME BACK, AGENT.', cls: 'ark-boot-ok' }
   ] : [
-    { txt: 'ARK_HARBOR // PSB_INTRANET v4.2.7', cls: '' },
+    { txt: 'ARK_HARBOR // PSB_INTRANET ' + TERM_VER, cls: '' },
     { txt: `HANDSHAKE: ANCHOR_NET_NODE_03 ... OK (${state.netPing}ms)`, cls: '' },
     { txt: `VERIFYING BADGE [${cfg.badgeId}] & BIOMETRICS ... OK`, cls: '' },
     { txt: 'SYNCING SQUAD_07 CHANNELS ... DONE', cls: '' },
@@ -135,6 +134,7 @@ function maybeRunDailyBoot(cfg) {
 
 async function openTerminal() {
   state.isOpen = true;
+  state._cancelTuck?.();
   await ensureWB(false);
   rollPings();
   syncAndTrimFeed();
@@ -148,7 +148,7 @@ async function openTerminal() {
 function closeTerminal() {
   state.isOpen = false; skipBoot();
   doc.getElementById('ark-term-mask')?.classList.remove('open');
-  doc.querySelector('body > .ark-fab')?.blur?.();
+  state._scheduleTuck?.();
 }
 
 function renderAnchorBox(ctxText, teamNames, showUnit) {
@@ -218,8 +218,7 @@ function renderSquad(stat, hdr) {
   on.forEach(m => { if (!state.pings[m.name]) state.pings[m.name] = randPing(m.name === 'Mira'); });
 
   // [预留扩展口：队友私信/通讯模块]
-  // 后续可在此给 .ark-unit 增加 data-contact="${esc(m.name)}" 或右侧通讯图标，
-  // 并在 renderAll() 中绑定点击事件呼出私信/电台聊天层，当前界面不展示任何入口。
+  // 后续可在此给 .ark-unit 挂点击事件或通讯按钮，呼出队友私信面板，当前界面保持零入口。
   const row = (m, isOff) => `<div class="ark-unit${isOff ? ' off' : ''}" data-unit="${esc(m.name)}"><div class="ark-unit-top"><div><span style="color:var(--ark-hi);font-weight:bold;font-size:.96em;">${esc(m.name)}</span><span class="ark-unit-badge">${esc(m.badge || '外部关联')}</span></div><span class="ark-unit-ping">${isOff ? 'SIGNAL: --' : 'PING: ' + state.pings[m.name] + 'ms'}</span></div><div style="font-size:.78em;color:var(--ark-txt);margin-top:4px;">${esc(m.role)}</div></div>`;
 
   return `${renderAnchorBox(hdr.ctx, present, false)}<div class="ark-sec"><span>PRESENT // 当前在场 (${on.length})</span><span style="cursor:pointer;font-size:.9em;color:var(--ark-dim);" id="arkReloadWb">[刷新档案]</span></div>${on.length ? on.map(m => row(m, false)).join('') : '<div class="ark-empty">当前独自行动，无在场队友。</div>'}<div class="ark-divider">OFF-SCENE // 未在场档案成员 (${off.length})</div>${off.length ? off.map(m => row(m, true)).join('') : '<div style="font-size:.8em;color:var(--ark-dim);text-align:center;padding:8px 0;">全员均在现场。</div>'}`;
@@ -245,7 +244,6 @@ function renderWorld(stat) {
     const dyn = dynAll.slice().reverse()
       .filter(it => state.feedChannel === 'all' || it['渠道'] === state.feedChannel)
       .map(it => ({ ...it, isStatic: false, 时间: meta.times[itemKey(it)] || curTime }));
-    // 自动过滤已写入 MVU/归档 的常驻条，杜绝重复出现
     const st = state.staticFeed.filter(it => !existKeys.has(itemKey(it)) && matchMonth(it['月份'], curMonth) && (state.feedChannel === 'all' || it['渠道'] === state.feedChannel))
       .map(it => ({ ...it, _s: curDist && it['区块'].includes(curDist) ? 3 : (it['区块'] === '全城' ? 2 : 1) }))
       .sort((a, b) => b._s - a._s);
@@ -291,7 +289,8 @@ function renderSettings(cfg) {
     <div style="margin-bottom:14px;font-size:.84em;"><div style="display:flex;justify-content:space-between;color:var(--ark-dim);"><span>状态栏字号</span><span id="arkBfv" style="color:var(--ark-acc);">${Number(cfg.barFontSize).toFixed(2)}em</span></div><input type="range" class="ark-range" id="arkBfs" style="--pct:${pctB}%;" min="0.85" max="1.65" step="0.05" value="${cfg.barFontSize}" /></div>
     <div class="ark-sec"><span>THEME // 配色方案 (${THEMES.length})</span><label class="ark-switch-lbl"><input type="checkbox" class="ark-switch" id="arkSyncChk" ${cfg.syncTheme ? 'checked' : ''} /><span>同步状态栏</span></label></div>
     <div style="margin-bottom:12px;">${renderThemeGroups(cfg.termThemeIdx, 'data-tidx')}</div>
-    ${cfg.syncTheme ? '' : `<div class="ark-sec"><span>STATUS BAR // 状态栏独立配色</span></div><div>${renderThemeGroups(cfg.barThemeIdx, 'data-bidx')}</div>`}`;
+    ${cfg.syncTheme ? '' : `<div class="ark-sec"><span>STATUS BAR // 状态栏独立配色</span></div><div>${renderThemeGroups(cfg.barThemeIdx, 'data-bidx')}</div>`}
+    <div style="margin-top:14px;text-align:right;font-size:.66em;color:var(--ark-dim);letter-spacing:1px;">PSB AGENT TERMINAL // ${TERM_VER}</div>`;
 }
 
 function renderAll() {
@@ -374,7 +373,6 @@ function mount() {
   doc.getElementById('arkCloseBtn')?.addEventListener('click', closeTerminal);
   doc.getElementById('arkTopSysBtn')?.addEventListener('click', () => { state.tab = 'settings'; renderAll(); });
 
-  // 浮窗自由拖动与右下角缩放
   const sh = doc.getElementById('ark-term-shell'), dBar = doc.getElementById('arkDragBar'), grip = doc.getElementById('ark-resize-grip');
   let wd = null, wr = null;
   dBar?.addEventListener('pointerdown', e => {
@@ -401,8 +399,23 @@ function mount() {
   });
   grip?.addEventListener('pointerup', () => wr = null); grip?.addEventListener('pointercancel', () => wr = null);
 
-  // 悬浮球定位与拖拽
+  // 悬浮球：宽容吸边 + 15秒无操作且在最侧边自动半圆收纳
   const el = $fab[0];
+  let tuckTimer = null;
+  function cancelTuck() { clearTimeout(tuckTimer); tuckTimer = null; $fab.attr('data-tucked', '0'); }
+  function scheduleTuck() {
+    cancelTuck();
+    const edge = $fab.attr('data-edge');
+    if (state.isOpen || (edge !== 'left' && edge !== 'right')) return;
+    tuckTimer = setTimeout(() => {
+      if (!state.isOpen && ($fab.attr('data-edge') === 'left' || $fab.attr('data-edge') === 'right')) {
+        $fab.attr('data-tucked', '1');
+      }
+    }, TUCK_MS);
+  }
+  state._cancelTuck = cancelTuck;
+  state._scheduleTuck = scheduleTuck;
+
   function markEdge() {
     const l = el.getBoundingClientRect().left, maxW = Math.max(pWin.innerWidth - W, 0);
     if (l <= EDGE) $fab.css('left', '0px').attr('data-edge', 'left');
@@ -413,10 +426,13 @@ function mount() {
     const pos = readPos(), maxW = Math.max(pWin.innerWidth - W, 0), maxH = Math.max(pWin.innerHeight - H, 0);
     $fab.css({ left: clamp(pos.x * maxW, 0, maxW) + 'px', top: clamp(pos.y * maxH, 4, Math.max(maxH - 4, 4)) + 'px' });
     markEdge();
+    scheduleTuck();
   }
+
   let start = null, dragged = false, thresh = 6, justOpened = 0;
   el.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    cancelTuck();
     const r = el.getBoundingClientRect(); thresh = e.pointerType === 'mouse' ? 6 : 12;
     start = { x: e.clientX, y: e.clientY, l: r.left, t: r.top }; dragged = false;
     try { el.setPointerCapture(e.pointerId); } catch {}
@@ -436,6 +452,7 @@ function mount() {
     markEdge();
     const r = el.getBoundingClientRect();
     savePos({ x: clamp(r.left / Math.max(pWin.innerWidth - W, 1), 0, 1), y: clamp(r.top / Math.max(pWin.innerHeight - H, 1), 0, 1) });
+    scheduleTuck();
   }
   el.addEventListener('pointerup', endDrag); el.addEventListener('pointercancel', endDrag);
   el.addEventListener('click', () => { if (dragged) { dragged = false; return; } if (Date.now() - justOpened < 800) return; openTerminal(); });
@@ -448,7 +465,7 @@ function mount() {
 
   place(); applyThemeAndFont(); updateAlerts(); ensureWB(false);
   pWin.addEventListener('resize', place);
-  window.addEventListener('pagehide', () => { clearInterval(pingTimer); pWin.removeEventListener('resize', place); $p('#ark-term-style, body > .ark-fab, #ark-term-mask').remove(); });
+  window.addEventListener('pagehide', () => { cancelTuck(); clearInterval(pingTimer); pWin.removeEventListener('resize', place); $p('#ark-term-style, body > .ark-fab, #ark-term-mask').remove(); });
 }
 
 $p(mount);
