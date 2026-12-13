@@ -7,7 +7,7 @@ export const TERMINAL_CSS = `
 
 .ark-fab {
   --ark-bg:#050505; --ark-acc:#00f3ff; --ark-brd:#333;
-  position:fixed; z-index:9980; width:50px; height:50px; border-radius:50% !important;
+  position:fixed; right:0; top:62%; z-index:9980; width:50px; height:50px; border-radius:50% !important;
   box-sizing:border-box; background:var(--ark-bg); color:var(--ark-acc);
   border:2px solid var(--ark-acc); font-family:Consolas,Monaco,monospace;
   display:flex; flex-direction:column; align-items:center; justify-content:center;
@@ -27,35 +27,43 @@ export const TERMINAL_CSS = `
 .ark-fab-dot.show { display:block; }
 
 #ark-term-mask {
-  position:fixed; inset:0; z-index:9990; background:rgba(0,0,0,.62);
-  display:none; align-items:center; justify-content:center; border-radius:0 !important;
+  position:fixed; inset:0; z-index:9985; background:rgba(0,0,0,.62);
+  display:none; align-items:center; justify-content:center; padding:8px;
+  box-sizing:border-box; border-radius:0 !important;
 }
 #ark-term-mask.open { display:flex; }
-#ark-term-mask.float-mode { background:transparent; pointer-events:none; display:none; }
+#ark-term-mask.float-mode { background:transparent; pointer-events:none; display:none; padding:0; }
 #ark-term-mask.float-mode.open { display:block; }
 
-#ark-term-shell, #ark-term-shell * { border-radius:0 !important; box-shadow:none; }
+#ark-term-shell, #ark-term-shell * { border-radius:0 !important; box-shadow:none; box-sizing:border-box; }
 #ark-term-shell .ark-led-orb, #ark-term-shell .ark-nav-dot { border-radius:50% !important; }
 
 #ark-term-shell {
   --ark-bg:#050505; --ark-txt:#a0a0a0; --ark-hi:#ffffff; --ark-dim:#555555;
   --ark-acc:#00f3ff; --ark-brd:#333333; --ark-tint:rgba(0,0,0,0.12);
   --ark-anc-bg:rgba(0,243,255,0.03); --ark-anc-bd:rgba(0,243,255,0.3);
-  width:min(500px, 96vw); height:min(760px, 88vh);
+  width:min(540px, 100%); height:min(760px, 100%); max-height:min(760px, 100%);
   background:var(--ark-bg); color:var(--ark-txt);
   border:1px solid var(--ark-brd); border-top:3px solid var(--ark-acc);
   font-family:Consolas,Monaco,'PingFang SC','Microsoft YaHei',monospace;
   font-size:14px; display:flex; flex-direction:column; position:relative; overflow:hidden;
   box-shadow:0 18px 50px rgba(0,0,0,.72) !important; pointer-events:auto;
 }
+@media (max-width: 600px) {
+  #ark-term-mask:not(.float-mode) { padding:0; }
+  #ark-term-mask:not(.float-mode) #ark-term-shell {
+    width:100%; height:100%; max-height:100dvh;
+    border-left:0; border-right:0;
+  }
+}
+#ark-term-mask.full-mode { padding:0 !important; }
 #ark-term-mask.full-mode #ark-term-shell {
-  width:100vw !important; height:100dvh !important; max-width:none !important;
+  width:100% !important; height:100% !important; max-height:100dvh !important;
   left:0 !important; top:0 !important; border-left:0; border-right:0; border-bottom:0;
 }
 #ark-term-mask.float-mode #ark-term-shell {
   position:fixed; min-width:300px; min-height:380px; max-width:96vw; max-height:92dvh;
 }
-#ark-term-shell * { box-sizing:border-box; }
 .ark-scan { position:absolute; inset:0; pointer-events:none; z-index:1; background:linear-gradient(rgba(0,0,0,0) 50%, var(--ark-tint) 50%); background-size:100% 2px; }
 
 #ark-boot-overlay {
