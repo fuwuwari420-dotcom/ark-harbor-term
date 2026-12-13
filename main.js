@@ -104,22 +104,24 @@ const FIX_CSS = `
   border-radius:0 !important; box-sizing:border-box !important;
 }
 
-/* 拖到角落时先明显收紧；拖离角落立即恢复原尺寸。 */
+/* 角落预览使用统一的过渡属性：进入和拖离时都平滑缩放。 */
+#ark-term-mask.float-mode #ark-term-shell {
+  transition:transform .22s cubic-bezier(.2, .72, .25, 1) !important;
+}
 #ark-term-shell.ark-corner-preview {
   transform:scale(.82) !important;
   transform-origin:var(--ark-tuck-origin, right top) !important;
-  transition:transform .13s cubic-bezier(.2, .75, .25, 1) !important;
 }
-/* 松手后再完成短促退场：保留实体感，渐隐只占很小一部分。 */
+/* 松手后从预览的 82% 直接继续收紧，不先恢复到 100%。 */
 #ark-term-shell.ark-corner-tucking {
-  transform:translate(var(--ark-tuck-x, 0), var(--ark-tuck-y, 0)) scale(.70) !important;
+  transform:translate(var(--ark-tuck-x, 0), var(--ark-tuck-y, 0)) scale(.66) !important;
   transform-origin:var(--ark-tuck-origin, right top) !important;
-  opacity:.92 !important;
-  filter:brightness(1.10) saturate(1.08) !important;
+  opacity:.96 !important;
+  filter:brightness(1.08) saturate(1.05) !important;
   transition:
-    transform .20s cubic-bezier(.35, 0, .2, 1),
-    opacity .12s linear,
-    filter .16s ease-out !important;
+    transform .22s cubic-bezier(.35, 0, .2, 1),
+    opacity .14s linear,
+    filter .18s ease-out !important;
   pointer-events:none !important;
 }
 
@@ -231,7 +233,7 @@ function applyViewMode(mode, anchorRect = null) {
     mask.classList.add('float-mode');
     const { vw, vh } = getViewport();
     const maxW = Math.max(1, vw - 16), maxH = Math.max(1, vh - 16);
-    const minW = Math.min(vw * 0.45, maxW), minH = Math.min(vh * 0.45, maxH);
+    const minW = Math.min(vw * 0.45, maxW), minH = Math.min(vh * 0.35, maxH);
     const rect = sh.getBoundingClientRect();
     const savedSize = readFloatSize();
     const inlineW = Number.parseFloat(sh.style.width);
@@ -665,7 +667,7 @@ function mount() {
     if (loadCfg().viewMode === 'float') {
       const { vw, vh } = getViewport();
       const maxW = Math.max(1, vw - 16), maxH = Math.max(1, vh - 16);
-      const minW = Math.min(vw * 0.45, maxW), minH = Math.min(vh * 0.45, maxH);
+      const minW = Math.min(vw * 0.45, maxW), minH = Math.min(vh * 0.35, maxH);
       const rc = sh.getBoundingClientRect();
       const w = clamp(rc.width, minW, maxW), h = clamp(rc.height, minH, maxH);
       sh.style.setProperty('min-width', minW + 'px', 'important');
@@ -707,10 +709,10 @@ function mount() {
     // 拖动过程中实时判断是否进入角落吸附区；进入就预览缩小，拖出来立即复原。
     const movedRect = sh.getBoundingClientRect();
     const vp = getViewport();
-    const nearLeft = movedRect.left - vp.left <= 54;
-    const nearRight = vp.left + vp.vw - movedRect.right <= 54;
-    const nearTop = movedRect.top - vp.top <= 54;
-    const nearBottom = vp.top + vp.vh - movedRect.bottom <= 54;
+    const nearLeft = movedRect.left - vp.left <= 40;
+    const nearRight = vp.left + vp.vw - movedRect.right <= 40;
+    const nearTop = movedRect.top - vp.top <= 40;
+    const nearBottom = vp.top + vp.vh - movedRect.bottom <= 40;
     const atCorner = (nearTop || nearBottom) && (nearLeft || nearRight);
     if (atCorner) {
       const originX = nearLeft ? 'left' : 'right';
@@ -738,7 +740,7 @@ function mount() {
     const rightGap = vp.left + vp.vw - rc.right;
     const topGap = rc.top - vp.top;
     const bottomGap = vp.top + vp.vh - rc.bottom;
-    const cornerThreshold = 54;
+    const cornerThreshold = 40;
     const nearLeft = leftGap <= cornerThreshold;
     const nearRight = rightGap <= cornerThreshold;
     const nearTop = topGap <= cornerThreshold;
@@ -759,8 +761,6 @@ function mount() {
     sh.style.setProperty('--ark-tuck-origin', `${originX} ${originY}`);
     sh.style.setProperty('--ark-tuck-x', nearLeft ? '-7px' : '7px');
     sh.style.setProperty('--ark-tuck-y', nearTop ? '-5px' : '5px');
-    sh.classList.remove('ark-corner-preview', 'ark-corner-tucking');
-    void sh.offsetWidth;
     sh.classList.add('ark-corner-tucking');
     let finished = false;
     const finishOnce = () => {
@@ -788,9 +788,9 @@ function mount() {
     if (!wr) return;
     const { vw, vh } = getViewport();
     const maxW = Math.max(1, vw - 16), maxH = Math.max(1, vh - 16);
-    const minW = Math.min(vw * 0.45, maxW), minH = Math.min(vh * 0.45, maxH);
+    const minW = Math.min(vw * 0.45, maxW), minH = Math.min(vh * 0.35, maxH);
     let left = sh.offsetLeft, top = sh.offsetTop;
-    // 确保窗口右侧/底部有足够空间容纳 45% 的最小尺寸。
+    // 确保窗口右侧/底部有足够空间容纳 35% 的最小高度。
     left = clamp(left, 0, Math.max(0, vw - minW - 8));
     top = clamp(top, 0, Math.max(0, vh - minH - 8));
     sh.style.left = left + 'px';
