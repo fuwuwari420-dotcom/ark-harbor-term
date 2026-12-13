@@ -16,7 +16,7 @@ const doc = topWin.document;
 
 const POS_KEY = 'ark_fab_pos_v1';
 const BOOT_KEY = 'ark_boot_chat_day_v2';
-const W = 50, H = 50, EDGE = 45;
+const W = 50, H = 50, EDGE = 75;
 const clamp = (v, a, b) => {
   const n = Number(v);
   return Number.isFinite(n) ? Math.min(Math.max(n, a), b) : a;
@@ -146,13 +146,13 @@ function readPos() {
     const x = Number(r?.x ?? r?.横);
     const y = Number(r?.y ?? r?.纵);
     if (Number.isFinite(x) && Number.isFinite(y)) {
-      return { x: clamp(x, 0, 1), y: clamp(y, 0, 1) };
+      return { x: clamp(x, 0, 1), y: clamp(y, 0.08, 0.9) };
     }
   } catch {}
   return { x: 1, y: 0.62 };
 }
 function savePos(pos) {
-  const clean = { x: clamp(pos.x, 0, 1), y: clamp(pos.y, 0, 1) };
+  const clean = { x: clamp(pos.x, 0, 1), y: clamp(pos.y, 0.08, 0.9) };
   try { topWin.localStorage.setItem(POS_KEY, JSON.stringify(clean)); } catch {}
   try { if (typeof updateVariablesWith === 'function') updateVariablesWith(v => { v.ark_fab_pos = clean; return v; }, { type: 'global' }); } catch {}
 }
@@ -228,8 +228,6 @@ function maybeRunDailyBoot(cfg) {
     const ctx = topWin.SillyTavern?.getContext?.();
     chatId = String(ctx?.chatId || ctx?.groupId || '');
   } catch {}
-
-  // 每个对话每天独立播放一次；无法取得对话 ID 时回退到当天全局一次。
   const bootKey = `${BOOT_KEY}:${today}:${chatId || 'default'}`;
   try {
     if (topWin.localStorage.getItem(bootKey) === 'played') return;
@@ -281,7 +279,7 @@ async function openTerminal() {
 function closeTerminal() {
   state.isOpen = false; skipBoot();
   doc.getElementById('ark-term-mask')?.classList.remove('open');
-  state._scheduleTuck?.(15000);
+  state._scheduleTuck?.(10000);
 }
 
 function renderAnchorBox(ctxText, teamNames, showUnit) {
@@ -421,8 +419,7 @@ function renderSettings(cfg) {
     <div style="margin-bottom:14px;font-size:.84em;"><div style="display:flex;justify-content:space-between;color:var(--ark-dim);"><span>状态栏字号</span><span id="arkBfv" style="color:var(--ark-acc);">${Number(cfg.barFontSize).toFixed(2)}em</span></div><input type="range" class="ark-range" id="arkBfs" style="--pct:${pctB}%;" min="0.85" max="1.65" step="0.05" value="${cfg.barFontSize}" /></div>
     <div class="ark-sec"><span>THEME // 配色方案 (${THEMES.length})</span><label class="ark-switch-lbl"><input type="checkbox" class="ark-switch" id="arkSyncChk" ${cfg.syncTheme ? 'checked' : ''} /><span>同步状态栏</span></label></div>
     <div style="margin-bottom:12px;">${renderThemeGroups(cfg.termThemeIdx, 'data-tidx')}</div>
-    ${cfg.syncTheme ? '' : `<div class="ark-sec"><span>STATUS BAR // 状态栏独立配色</span></div><div>${renderThemeGroups(cfg.barThemeIdx, 'data-bidx')}</div>`}
-`;
+    ${cfg.syncTheme ? '' : `<div class="ark-sec"><span>STATUS BAR // 状态栏独立配色</span></div><div>${renderThemeGroups(cfg.barThemeIdx, 'data-bidx')}</div>`}`;
 }
 
 function renderAll() {
@@ -558,65 +555,39 @@ function mount() {
 
   const sh = doc.getElementById('ark-term-shell'), dBar = doc.getElementById('arkDragBar'), grip = doc.getElementById('ark-resize-grip');
   let wd = null, wr = null;
+  const floatCornerThreshold = 54;
   dBar?.addEventListener('pointerdown', e => {
     if (loadCfg().viewMode !== 'float' || e.target.closest('button')) return;
-    const rc = sh.getBoundingClientRect(); wd = { sx: e.clientX, sy: e.clientY, l: rc.left, t: rc.top };
+    const rc = sh.getBoundingClientRect();
+    wd = { pointerId: e.pointerId, sx: e.clientX, sy: e.clientY, l: rc.left, t: rc.top, moved: false };
     try { dBar.setPointerCapture(e.pointerId); } catch {}
   });
   dBar?.addEventListener('pointermove', e => {
-    if (!wd) return;
+    if (!wd || wd.pointerId !== e.pointerId) return;
+    const dx = e.clientX - wd.sx, dy = e.clientY - wd.sy;
+    if (Math.hypot(dx, dy) > 3) wd.moved = true;
     const { vw, vh } = getViewport();
     const rc = sh.getBoundingClientRect();
-    sh.style.left = clamp(wd.l + e.clientX - wd.sx, 0, Math.max(0, vw - rc.width)) + 'px';
-    sh.style.top = clamp(wd.t + e.clientY - wd.sy, 0, Math.max(0, vh - rc.height)) + 'px';
+    sh.style.left = clamp(wd.l + dx, 0, Math.max(0, vw - rc.width)) + 'px';
+    sh.style.top = clamp(wd.t + dy, 0, Math.max(0, vh - rc.height)) + 'px';
   });
-  dBar?.addEventListener('pointerup', () => wd = null); dBar?.addEventListener('pointercancel', () => wd = null);
-
-  // 居中弹窗：拖动标题栏到四角之一，松手后收起到该角的悬浮球。
-  let centerDrag = null;
-  const centerDragThreshold = 7;
-  const cornerThreshold = 54;
-  dBar?.addEventListener('pointerdown', e => {
-    if (loadCfg().viewMode !== 'center' || e.target.closest('button')) return;
-    const rc = sh.getBoundingClientRect();
-    const vp = getViewport();
-    centerDrag = {
-      pointerId: e.pointerId,
-      sx: e.clientX,
-      sy: e.clientY,
-      left: rc.left - vp.left,
-      top: rc.top - vp.top,
-      moved: false
-    };
-    try { dBar.setPointerCapture(e.pointerId); } catch {}
-  });
-  dBar?.addEventListener('pointermove', e => {
-    if (!centerDrag || centerDrag.pointerId !== e.pointerId) return;
-    const dx = e.clientX - centerDrag.sx;
-    const dy = e.clientY - centerDrag.sy;
-    if (!centerDrag.moved && Math.hypot(dx, dy) < centerDragThreshold) return;
-    centerDrag.moved = true;
-    const vp = getViewport();
-    const rc = sh.getBoundingClientRect();
-    const maxLeft = Math.max(0, vp.vw - rc.width);
-    const maxTop = Math.max(0, vp.vh - rc.height);
-    sh.style.setProperty('position', 'absolute', 'important');
-    sh.style.setProperty('left', clamp(centerDrag.left + dx, 0, maxLeft) + 'px', 'important');
-    sh.style.setProperty('top', clamp(centerDrag.top + dy, 0, maxTop) + 'px', 'important');
-  });
-  const finishCenterDrag = e => {
-    if (!centerDrag || centerDrag.pointerId !== e.pointerId) return;
-    const drag = centerDrag;
-    centerDrag = null;
+  const finishFloatDrag = e => {
+    if (!wd || wd.pointerId !== e.pointerId) return;
+    const drag = wd;
+    wd = null;
     try { dBar.releasePointerCapture(e.pointerId); } catch {}
-    if (!drag.moved) return;
+    if (!drag.moved || e.type !== 'pointerup' || loadCfg().viewMode !== 'float') return;
 
     const vp = getViewport();
     const rc = sh.getBoundingClientRect();
-    const nearLeft = rc.left - vp.left <= cornerThreshold;
-    const nearRight = vp.left + vp.vw - rc.right <= cornerThreshold;
-    const nearTop = rc.top - vp.top <= cornerThreshold;
-    const nearBottom = vp.top + vp.vh - rc.bottom <= cornerThreshold;
+    const leftGap = rc.left - vp.left;
+    const rightGap = vp.left + vp.vw - rc.right;
+    const topGap = rc.top - vp.top;
+    const bottomGap = vp.top + vp.vh - rc.bottom;
+    const nearLeft = leftGap <= floatCornerThreshold;
+    const nearRight = rightGap <= floatCornerThreshold;
+    const nearTop = topGap <= floatCornerThreshold;
+    const nearBottom = bottomGap <= floatCornerThreshold;
 
     let corner = null;
     if (nearTop && nearLeft) corner = 'top-left';
@@ -633,9 +604,8 @@ function mount() {
     closeTerminal();
     fab.setAttribute('data-tucked', '1');
   };
-  dBar?.addEventListener('pointerup', finishCenterDrag);
-  dBar?.addEventListener('pointercancel', finishCenterDrag);
-
+  dBar?.addEventListener('pointerup', finishFloatDrag);
+  dBar?.addEventListener('pointercancel', e => { if (wd?.pointerId === e.pointerId) wd = null; });
   grip?.addEventListener('pointerdown', e => {
     if (loadCfg().viewMode !== 'float') return;
     const rc = sh.getBoundingClientRect(); wr = { sx: e.clientX, sy: e.clientY, w: rc.width, h: rc.height };
@@ -655,7 +625,7 @@ function mount() {
   });
   grip?.addEventListener('pointerup', () => wr = null); grip?.addEventListener('pointercancel', () => wr = null);
 
-  // 悬浮球：拖到边上松手立刻收成半圆；平时唤醒后按计时器自动收起
+  // 悬浮球：拖到边上松手立刻收成半圆；平时唤醒后 15 秒无操作自动收成半圆
   let curLeft = 0, curTop = 220, tuckTimer = null;
   function getBounds() {
     const { vw, vh } = getViewport();
@@ -665,7 +635,7 @@ function mount() {
     clearTimeout(tuckTimer); tuckTimer = null;
     fab.setAttribute('data-tucked', '0');
   }
-  function scheduleTuck(ms = 15000) {
+  function scheduleTuck(ms = 10000) {
     cancelTuck();
     const edge = fab.getAttribute('data-edge');
     if (state.isOpen || (edge !== 'left' && edge !== 'right')) return;
@@ -700,14 +670,14 @@ function mount() {
     syncViewport();
     const pos = readPos(), { maxW, maxH } = getBounds();
     applyBallPos(pos.x * maxW, pos.y * maxH, true);
-    scheduleTuck(15000);
+    scheduleTuck(10000);
   }
 
   let start = null, dragged = false, thresh = 6, justOpened = 0;
   fab.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     cancelTuck();
-    thresh = e.pointerType === 'mouse' ? 5 : 8;
+    thresh = e.pointerType === 'mouse' ? 3 : 5;
     start = { x: e.clientX, y: e.clientY, l: curLeft, t: curTop };
     dragged = false;
     try { fab.setPointerCapture(e.pointerId); } catch {}
@@ -730,7 +700,7 @@ function mount() {
       if (e.type === 'pointerup' && e.pointerType !== 'mouse') {
         justOpened = Date.now(); openTerminal();
       } else {
-        scheduleTuck(15000);
+        scheduleTuck(10000);
       }
       return;
     }
