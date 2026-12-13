@@ -13,7 +13,7 @@ const W = 50, H = 50, EDGE = 14;
 const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
 
 const state = {
-  isOpen: false, tab: 'home', feedChannel: 'all', feedMode: 'active',
+  isOpen: false, tab: loadCfg().lastTab || 'home', feedChannel: 'all', feedMode: 'active',
   roster: [], staticFeed: [], wbLoaded: false, diagnostics: [], _archView: []
 };
 
@@ -26,11 +26,17 @@ function savePos(pos) {
   try { if (typeof updateVariablesWith === 'function') updateVariablesWith(v => { v.ark_fab_pos = pos; return v; }, { type: 'global' }); } catch {}
 }
 
-function syncViewport() {
-  const dlg = doc.getElementById('ark-term-dlg');
-  if (!dlg) return;
-  const isFull = loadCfg().viewMode === 'full';
-  dlg.classList.toggle('full', isFull);
+function getEffectiveViewMode(cfg) {
+  if (cfg.viewMode === 'full' || cfg.viewMode === 'window') return cfg.viewMode;
+  return pWin.innerWidth <= 600 ? 'full' : 'window';
+}
+
+function applyMaskMode() {
+  const mask = doc.querySelector('body > .ark-mask');
+  if (!mask) return;
+  const isFull = getEffectiveViewMode(loadCfg()) === 'full';
+  mask.classList.toggle('ark-full', isFull);
+  mask.classList.toggle('ark-win', !isFull);
   const vbtn = doc.getElementById('arkViewBtn');
   if (vbtn) vbtn.textContent = isFull ? '浮窗' : '全屏';
 }
@@ -39,11 +45,11 @@ function applyThemeAndFont() {
   const cfg = loadCfg();
   const idx = clamp(Number(cfg.termThemeIdx) || 0, 0, THEMES.length - 1);
   const t = THEMES[idx].vars;
-  const shell = doc.getElementById('ark-term-shell');
-  if (shell) {
-    shell.style.removeProperty('--ark-sys');
-    for (const k in t) shell.style.setProperty(k, t[k]);
-    shell.style.fontSize = (Number(cfg.termFontSize) || 14) + 'px';
+  const panel = doc.querySelector('body > .ark-mask .ark-panel');
+  if (panel) {
+    panel.style.removeProperty('--ark-sys');
+    for (const k in t) panel.style.setProperty(k, t[k]);
+    panel.style.fontSize = (Number(cfg.termFontSize) || 14) + 'px';
   }
   const fab = doc.querySelector('body > .ark-fab');
   if (fab) {
@@ -51,7 +57,7 @@ function applyThemeAndFont() {
     fab.style.setProperty('--ark-acc', t['--ark-acc']);
     fab.style.setProperty('--ark-brd', t['--ark-brd']);
   }
-  syncViewport();
+  applyMaskMode();
 }
 
 function updateAlerts() {
@@ -76,27 +82,53 @@ async function ensureWB(force) {
   state.wbLoaded = true;
 }
 
+function closeTerminal() {
+  state.isOpen = false;
+  $p('body > .ark-mask').remove();
+  doc.querySelector('body > .ark-fab')?.blur?.();
+}
+
 async function openTerminal() {
-  const dlg = doc.getElementById('ark-term-dlg');
-  if (!dlg) return;
+  if (state.isOpen) { closeTerminal(); return; }
   state.isOpen = true;
-  syncViewport();
-  if (!dlg.open) {
-    if (typeof dlg.showModal === 'function') dlg.showModal();
-    else dlg.setAttribute('open', '');
-  }
+  $p('body > .ark-mask, #ark-term-backdrop, #ark-term-dlg').remove();
+
+  const $mask = $p(
+    '<div class="ark-mask"><div class="ark-panel">' +
+    '<div class="ark-scan"></div>' +
+    '<div class="ark-t-top"><div class="ark-t-top-title">ARK HARBOR PSB // v2</div>' +
+    '<div class="ark-t-top-acts">' +
+    '<button class="ark-t-iconbtn" id="arkTopSysBtn" style="display:none;"><span class="ark-led ok" id="arkTopLed"></span> SYS</button>' +
+    '<button class="ark-t-iconbtn" id="arkViewBtn">浮窗</button>' +
+    '<button class="ark-t-iconbtn" id="arkCloseBtn">[×]</button>' +
+    '</div></div>' +
+    '<div class="ark-t-body" id="arkTermBody"></div>' +
+    '<div class="ark-t-nav" id="arkTermNav"></div>' +
+    '</div></div>'
+  ).appendTo('body');
+
+  $mask.on('click', e => { if (e.target === $mask[0]) closeTerminal(); });
+  doc.getElementById('arkCloseBtn')?.addEventListener('click', closeTerminal);
+  doc.getElementById('arkTopSysBtn')?.addEventListener('click', () => { setTab('settings'); });
+  doc.getElementById('arkViewBtn')?.addEventListener('click', () => {
+    const cfg = loadCfg();
+    cfg.viewMode = getEffectiveViewMode(cfg) === 'full' ? 'window' : 'full';
+    saveCfg(cfg); applyMaskMode();
+    if (state.tab === 'settings') renderAll();
+  });
+
+  applyThemeAndFont();
   await ensureWB(false);
   syncAndTrimFeed();
   renderAll();
 }
-function closeTerminal() {
-  const dlg = doc.getElementById('ark-term-dlg');
-  state.isOpen = false;
-  if (dlg && dlg.open) {
-    if (typeof dlg.close === 'function') dlg.close();
-    else dlg.removeAttribute('open');
-  }
-  doc.querySelector('body > .ark-fab')?.blur?.();
+
+function setTab(id) {
+  state.tab = id;
+  const cfg = loadCfg();
+  cfg.lastTab = id;
+  try { pWin.localStorage.setItem('ark_terminal_config_v1', JSON.stringify(cfg)); } catch {}
+  renderAll();
 }
 
 function renderNav() {
@@ -126,7 +158,7 @@ function renderNav() {
     (it.dot ? `<span class="ark-nav-dot${it.warnOnly ? ' warn' : ''}"></span>` : '') +
     `<span class="en">${it.en}</span><span class="zh">${it.zh}</span></button>`
   ).join('');
-  nav.querySelectorAll('.ark-nav-btn').forEach(b => b.addEventListener('click', () => { state.tab = b.dataset.tab; renderAll(); }));
+  nav.querySelectorAll('.ark-nav-btn').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
 }
 
 function renderHome(stat, hdr, cfg) {
@@ -222,6 +254,7 @@ function renderWorld(stat) {
 }
 
 function renderSettings(cfg) {
+  const isFull = getEffectiveViewMode(cfg) === 'full';
   const errs = state.diagnostics.filter(d => d.level === 'error').length;
   const warns = state.diagnostics.filter(d => d.level === 'warn').length;
   const tag = errs ? `<span class="ark-tag err">${errs}错/${warns}警</span>` : (warns ? `<span class="ark-tag warn">${warns}警告</span>` : '<span class="ark-tag">NORMAL</span>');
@@ -231,7 +264,7 @@ function renderSettings(cfg) {
   const swatches = (active, attr) => THEMES.map((t, i) => `<button class="ark-swatch${active === i ? ' active' : ''}" ${attr}="${i}"><span class="ark-dot-c" style="background:${t.vars['--ark-acc']};border:1px solid ${t.vars['--ark-brd']};"></span><span>${esc(t.name)}</span></button>`).join('');
   return `<div class="ark-sec-hdr"><span>MVU DIAGNOSTICS // 变量诊断</span>${tag}</div>${diag}
     <div class="ark-sec-hdr"><span>DISPLAY // 显示模式</span></div>
-    <div class="ark-set-block"><div class="ark-seg"><button id="arkVWin" class="${cfg.viewMode !== 'full' ? 'active' : ''}">手机浮窗</button><button id="arkVFull" class="${cfg.viewMode === 'full' ? 'active' : ''}">全屏终端</button></div></div>
+    <div class="ark-set-block"><div class="ark-seg"><button id="arkVWin" class="${!isFull ? 'active' : ''}">手机浮窗</button><button id="arkVFull" class="${isFull ? 'active' : ''}">全屏终端</button></div></div>
     <div class="ark-sec-hdr"><span>NAVIGATION // 导航模式</span></div>
     <div class="ark-set-block"><div class="ark-seg"><button id="arkM5" class="${cfg.navMode !== 4 ? 'active' : ''}">底部 5 栏（主页居中）</button><button id="arkM4" class="${cfg.navMode === 4 ? 'active' : ''}">底部 4 栏 + 顶栏灯</button></div></div>
     <div class="ark-sec-hdr"><span>IDENTITY // 干员警号</span></div>
@@ -256,7 +289,7 @@ function renderAll() {
   else if (state.tab === 'world') body.innerHTML = renderWorld(stat);
   else body.innerHTML = renderSettings(cfg);
 
-  body.querySelectorAll('[data-jump]').forEach(el => el.addEventListener('click', () => { state.tab = el.dataset.jump; renderAll(); }));
+  body.querySelectorAll('[data-jump]').forEach(el => el.addEventListener('click', () => setTab(el.dataset.jump)));
   doc.getElementById('arkReloadWb')?.addEventListener('click', async () => { await ensureWB(true); renderAll(); popToast('info', '已重新扫描世界书档案'); });
   body.querySelectorAll('[data-fmode]').forEach(b => b.addEventListener('click', () => { state.feedMode = b.dataset.fmode; renderAll(); }));
   body.querySelectorAll('[data-fch]').forEach(b => b.addEventListener('click', () => { state.feedChannel = b.dataset.fch; renderAll(); }));
@@ -279,8 +312,8 @@ function renderAll() {
     state.feedMode = 'active'; renderAll();
   }));
 
-  doc.getElementById('arkVWin')?.addEventListener('click', () => { cfg.viewMode = 'window'; saveCfg(cfg); syncViewport(); renderAll(); });
-  doc.getElementById('arkVFull')?.addEventListener('click', () => { cfg.viewMode = 'full'; saveCfg(cfg); syncViewport(); renderAll(); });
+  doc.getElementById('arkVWin')?.addEventListener('click', () => { cfg.viewMode = 'window'; saveCfg(cfg); applyMaskMode(); renderAll(); });
+  doc.getElementById('arkVFull')?.addEventListener('click', () => { cfg.viewMode = 'full'; saveCfg(cfg); applyMaskMode(); renderAll(); });
   doc.getElementById('arkM5')?.addEventListener('click', () => { cfg.navMode = 5; saveCfg(cfg); renderAll(); });
   doc.getElementById('arkM4')?.addEventListener('click', () => { cfg.navMode = 4; saveCfg(cfg); renderAll(); });
   doc.getElementById('arkBadgeIn')?.addEventListener('input', e => { cfg.badgeId = e.target.value.trim().toUpperCase() || 'PSB-87-0000'; saveCfg(cfg); });
@@ -303,29 +336,12 @@ function renderAll() {
 
 function mount() {
   if (!$p) return;
-  $p('#ark-term-style, body > .ark-fab, #ark-term-backdrop, #ark-term-dlg').remove();
+  $p('#ark-term-style, body > .ark-fab, body > .ark-mask, #ark-term-backdrop, #ark-term-dlg').remove();
   $p(`<style id="ark-term-style">${TERMINAL_CSS}</style>`).appendTo('head');
 
   const $fab = $p('<div class="ark-fab" role="button" tabindex="0" aria-label="打开特勤处干员终端"><span class="ark-fab-badge" id="arkFabBadge"></span><span class="ark-fab-m">PSB</span><span class="ark-fab-s">TERM</span></div>').appendTo('body');
-  const $dlg = $p('<dialog id="ark-term-dlg"><div id="ark-term-shell"><div class="ark-scan"></div><div class="ark-t-top"><div class="ark-t-top-title">ARK HARBOR PSB // v1.2</div><div class="ark-t-top-acts"><button class="ark-t-iconbtn" id="arkTopSysBtn" style="display:none;"><span class="ark-led ok" id="arkTopLed"></span> SYS</button><button class="ark-t-iconbtn" id="arkViewBtn" title="切换浮窗/全屏">全屏</button><button class="ark-t-iconbtn" id="arkCloseBtn">[×]</button></div></div><div class="ark-t-body" id="arkTermBody"></div><div class="ark-t-nav" id="arkTermNav"></div></div></dialog>').appendTo('body');
-
-  const dlg = $dlg[0];
-  dlg.addEventListener('click', e => {
-    if (e.target !== dlg) return;
-    const r = dlg.getBoundingClientRect();
-    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closeTerminal();
-  });
-  dlg.addEventListener('close', () => { state.isOpen = false; doc.querySelector('body > .ark-fab')?.blur?.(); });
-  doc.getElementById('arkCloseBtn')?.addEventListener('click', closeTerminal);
-  doc.getElementById('arkTopSysBtn')?.addEventListener('click', () => { state.tab = 'settings'; renderAll(); });
-  doc.getElementById('arkViewBtn')?.addEventListener('click', () => {
-    const cfg = loadCfg();
-    cfg.viewMode = cfg.viewMode === 'full' ? 'window' : 'full';
-    saveCfg(cfg); syncViewport();
-    if (state.isOpen && state.tab === 'settings') renderAll();
-  });
-
   const el = $fab[0];
+
   function markEdge() {
     const l = el.getBoundingClientRect().left, maxW = Math.max(pWin.innerWidth - W, 0);
     if (l <= EDGE) { $fab.css('left', '0px').attr('data-edge', 'left'); }
@@ -373,9 +389,10 @@ function mount() {
   el.addEventListener('pointercancel', endDrag);
   el.addEventListener('click', () => { if (dragged) { dragged = false; return; } if (Date.now() - justOpened < 800) return; openTerminal(); });
 
+  const onResize = () => { place(); applyMaskMode(); };
   place(); applyThemeAndFont(); updateAlerts(); ensureWB(false);
-  pWin.addEventListener('resize', place);
-  window.addEventListener('pagehide', () => { pWin.removeEventListener('resize', place); if (dlg.open) dlg.close(); $p('#ark-term-style, body > .ark-fab, #ark-term-dlg').remove(); });
+  pWin.addEventListener('resize', onResize);
+  window.addEventListener('pagehide', () => { pWin.removeEventListener('resize', onResize); $p('#ark-term-style, body > .ark-fab, body > .ark-mask').remove(); });
 }
 
 $p(mount);
