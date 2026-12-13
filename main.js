@@ -27,11 +27,10 @@ function savePos(pos) {
 }
 
 function syncViewport() {
-  const bd = doc.getElementById('ark-term-backdrop');
-  if (!bd) return;
-  bd.style.setProperty('height', pWin.innerHeight + 'px', 'important');
+  const dlg = doc.getElementById('ark-term-dlg');
+  if (!dlg) return;
   const isFull = loadCfg().viewMode === 'full';
-  bd.classList.toggle('full', isFull);
+  dlg.classList.toggle('full', isFull);
   const vbtn = doc.getElementById('arkViewBtn');
   if (vbtn) vbtn.textContent = isFull ? '浮窗' : '全屏';
 }
@@ -78,16 +77,25 @@ async function ensureWB(force) {
 }
 
 async function openTerminal() {
+  const dlg = doc.getElementById('ark-term-dlg');
+  if (!dlg) return;
   state.isOpen = true;
   syncViewport();
-  doc.getElementById('ark-term-backdrop')?.classList.add('open');
+  if (!dlg.open) {
+    if (typeof dlg.showModal === 'function') dlg.showModal();
+    else dlg.setAttribute('open', '');
+  }
   await ensureWB(false);
   syncAndTrimFeed();
   renderAll();
 }
 function closeTerminal() {
+  const dlg = doc.getElementById('ark-term-dlg');
   state.isOpen = false;
-  doc.getElementById('ark-term-backdrop')?.classList.remove('open');
+  if (dlg && dlg.open) {
+    if (typeof dlg.close === 'function') dlg.close();
+    else dlg.removeAttribute('open');
+  }
   doc.querySelector('body > .ark-fab')?.blur?.();
 }
 
@@ -295,13 +303,19 @@ function renderAll() {
 
 function mount() {
   if (!$p) return;
-  $p('#ark-term-style, body > .ark-fab, #ark-term-backdrop').remove();
+  $p('#ark-term-style, body > .ark-fab, #ark-term-backdrop, #ark-term-dlg').remove();
   $p(`<style id="ark-term-style">${TERMINAL_CSS}</style>`).appendTo('head');
 
   const $fab = $p('<div class="ark-fab" role="button" tabindex="0" aria-label="打开特勤处干员终端"><span class="ark-fab-badge" id="arkFabBadge"></span><span class="ark-fab-m">PSB</span><span class="ark-fab-s">TERM</span></div>').appendTo('body');
-  const $bd = $p('<div id="ark-term-backdrop"><div id="ark-term-shell"><div class="ark-scan"></div><div class="ark-t-top"><div class="ark-t-top-title">ARK HARBOR PSB // TERM</div><div class="ark-t-top-acts"><button class="ark-t-iconbtn" id="arkTopSysBtn" style="display:none;"><span class="ark-led ok" id="arkTopLed"></span> SYS</button><button class="ark-t-iconbtn" id="arkViewBtn" title="切换浮窗/全屏">全屏</button><button class="ark-t-iconbtn" id="arkCloseBtn">[×]</button></div></div><div class="ark-t-body" id="arkTermBody"></div><div class="ark-t-nav" id="arkTermNav"></div></div></div>').appendTo('body');
+  const $dlg = $p('<dialog id="ark-term-dlg"><div id="ark-term-shell"><div class="ark-scan"></div><div class="ark-t-top"><div class="ark-t-top-title">ARK HARBOR PSB // v1.2</div><div class="ark-t-top-acts"><button class="ark-t-iconbtn" id="arkTopSysBtn" style="display:none;"><span class="ark-led ok" id="arkTopLed"></span> SYS</button><button class="ark-t-iconbtn" id="arkViewBtn" title="切换浮窗/全屏">全屏</button><button class="ark-t-iconbtn" id="arkCloseBtn">[×]</button></div></div><div class="ark-t-body" id="arkTermBody"></div><div class="ark-t-nav" id="arkTermNav"></div></div></dialog>').appendTo('body');
 
-  $bd.on('click', e => { if (e.target === $bd[0]) closeTerminal(); });
+  const dlg = $dlg[0];
+  dlg.addEventListener('click', e => {
+    if (e.target !== dlg) return;
+    const r = dlg.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closeTerminal();
+  });
+  dlg.addEventListener('close', () => { state.isOpen = false; doc.querySelector('body > .ark-fab')?.blur?.(); });
   doc.getElementById('arkCloseBtn')?.addEventListener('click', closeTerminal);
   doc.getElementById('arkTopSysBtn')?.addEventListener('click', () => { state.tab = 'settings'; renderAll(); });
   doc.getElementById('arkViewBtn')?.addEventListener('click', () => {
@@ -359,10 +373,9 @@ function mount() {
   el.addEventListener('pointercancel', endDrag);
   el.addEventListener('click', () => { if (dragged) { dragged = false; return; } if (Date.now() - justOpened < 800) return; openTerminal(); });
 
-  const onResize = () => { place(); syncViewport(); };
   place(); applyThemeAndFont(); updateAlerts(); ensureWB(false);
-  pWin.addEventListener('resize', onResize);
-  window.addEventListener('pagehide', () => { pWin.removeEventListener('resize', onResize); $p('#ark-term-style, body > .ark-fab, #ark-term-backdrop').remove(); });
+  pWin.addEventListener('resize', place);
+  window.addEventListener('pagehide', () => { pWin.removeEventListener('resize', place); if (dlg.open) dlg.close(); $p('#ark-term-style, body > .ark-fab, #ark-term-dlg').remove(); });
 }
 
 $p(mount);
