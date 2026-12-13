@@ -16,6 +16,7 @@ const doc = topWin.document;
 
 const POS_KEY = 'ark_fab_pos_v1';
 const FLOAT_SIZE_KEY = 'ark_term_float_size_v1';
+const FLOAT_POS_KEY = 'ark_term_float_pos_v1';
 const BOOT_KEY = 'ark_boot_chat_day_v2';
 const W = 50, H = 50, EDGE = 35;
 const clamp = (v, a, b) => {
@@ -103,6 +104,14 @@ const FIX_CSS = `
   border-radius:0 !important; box-sizing:border-box !important;
 }
 
+/* 拖到四角收起：短暂缩小并淡出，避免面板瞬间消失。 */
+#ark-term-shell.ark-corner-tucking {
+  transform:scale(.94) !important;
+  opacity:0 !important;
+  transition:transform .22s ease-in, opacity .22s ease-in !important;
+  pointer-events:none !important;
+}
+
 #ark-resize-grip {
   position:absolute !important; right:0 !important; bottom:0 !important;
   width:28px !important; height:28px !important;
@@ -170,6 +179,17 @@ function saveFloatSize(width, height) {
   if (!(Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0)) return;
   try { topWin.localStorage.setItem(FLOAT_SIZE_KEY, JSON.stringify({ width, height })); } catch {}
 }
+function readFloatPos() {
+  try {
+    const pos = JSON.parse(topWin.localStorage.getItem(FLOAT_POS_KEY) || 'null');
+    if (Number.isFinite(pos?.left) && Number.isFinite(pos?.top)) return { left: pos.left, top: pos.top };
+  } catch {}
+  return null;
+}
+function saveFloatPos(left, top) {
+  if (!Number.isFinite(left) || !Number.isFinite(top)) return;
+  try { topWin.localStorage.setItem(FLOAT_POS_KEY, JSON.stringify({ left, top })); } catch {}
+}
 
 function applyThemeAndFont() {
   const cfg = loadCfg();
@@ -226,8 +246,12 @@ function applyViewMode(mode, anchorRect = null) {
       sh.style.left = clamp(left, vp.left, vp.left + Math.max(0, vw - w)) + 'px';
       sh.style.top = clamp(top, vp.top, vp.top + Math.max(0, vh - h)) + 'px';
     } else {
-      sh.style.left = clamp(sh.offsetLeft || (vw - w - 16), 0, Math.max(0, vw - w)) + 'px';
-      sh.style.top = clamp(sh.offsetTop || 54, 0, Math.max(0, vh - h)) + 'px';
+      // 每次重新打开自由浮窗时，恢复上次关闭时的位置；首次使用才采用右上方默认位置。
+      const savedPos = readFloatPos();
+      const left = savedPos ? savedPos.left : Math.max(0, vw - w - 16);
+      const top = savedPos ? savedPos.top : 54;
+      sh.style.left = clamp(left, 0, Math.max(0, vw - w)) + 'px';
+      sh.style.top = clamp(top, 0, Math.max(0, vh - h)) + 'px';
     }
     return;
   }
@@ -308,7 +332,8 @@ async function openTerminal() {
   syncAndTrimFeed();
   if (state.diagnostics.length > 0) state.tab = 'settings';
   const cfg = loadCfg();
-  applyViewMode(cfg.viewMode, animateFromBall ? openingBallRect : null);
+  // 面板位置始终恢复上次关闭时的位置；悬浮球坐标只用于展开动画的视觉起点。
+  applyViewMode(cfg.viewMode, null);
   const mask = doc.getElementById('ark-term-mask');
   if (mask) {
     // 遮罩固定挂在 html 根节点，避免 body 的高度或 transform 影响 fixed 定位。
@@ -317,6 +342,7 @@ async function openTerminal() {
     mask.classList.add('open');
   }
   renderAll();
+  doc.getElementById('ark-term-shell')?.classList.remove('ark-corner-tucking');
   if (animateFromBall && mask) {
     const shell = doc.getElementById('ark-term-shell');
     const ball = doc.getElementById('ark-term-fab');
@@ -358,7 +384,11 @@ function closeTerminal() {
   if (cfg.viewMode === 'float') {
     const shell = doc.getElementById('ark-term-shell');
     const rect = shell?.getBoundingClientRect();
-    if (rect?.width > 0 && rect?.height > 0) saveFloatSize(rect.width, rect.height);
+    if (rect?.width > 0 && rect?.height > 0) {
+      saveFloatSize(rect.width, rect.height);
+      const vp = getViewport();
+      saveFloatPos(rect.left - vp.left, rect.top - vp.top);
+    }
   }
   state.isOpen = false; skipBoot();
   doc.getElementById('ark-term-mask')?.classList.remove('open');
@@ -667,6 +697,7 @@ function mount() {
     // 拖到任意屏幕角落仍然关闭弹窗；只隐藏弹窗，不改变悬浮球的位置。
     const vp = getViewport();
     const rc = sh.getBoundingClientRect();
+    saveFloatPos(rc.left - vp.left, rc.top - vp.top);
     const leftGap = rc.left - vp.left;
     const rightGap = vp.left + vp.vw - rc.right;
     const topGap = rc.top - vp.top;
@@ -679,9 +710,25 @@ function mount() {
     const atCorner = (nearTop || nearBottom) && (nearLeft || nearRight);
     if (!atCorner) return;
 
-    closeTerminal();
-    // 保留悬浮球现有坐标；只切换为收起外观。
-    fab.setAttribute('data-tucked', '1');
+    // 四角收起时先播放轻微缩小+淡出的动画，再真正关闭面板。
+    const finishCornerClose = () => {
+      closeTerminal();
+      // 保留悬浮球现有坐标；只切换为收起外观。
+      fab.setAttribute('data-tucked', '1');
+    };
+    sh.classList.remove('ark-corner-tucking');
+    void sh.offsetWidth;
+    sh.classList.add('ark-corner-tucking');
+    let finished = false;
+    const finishOnce = () => {
+      if (finished) return;
+      finished = true;
+      sh.removeEventListener('transitionend', onEnd);
+      finishCornerClose();
+    };
+    const onEnd = e => { if (e.target === sh && e.propertyName === 'transform') finishOnce(); };
+    sh.addEventListener('transitionend', onEnd);
+    topWin.setTimeout(finishOnce, 260);
   };
   dBar?.addEventListener('pointerup', finishFloatDrag);
   dBar?.addEventListener('pointercancel', e => { if (wd?.pointerId === e.pointerId) wd = null; });
