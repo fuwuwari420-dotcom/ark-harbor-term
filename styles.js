@@ -1,808 +1,225 @@
-import { THEMES, getThemeGroup, detectTone, loadCfg, saveCfg } from './themes.js';
-import { TERMINAL_CSS } from './styles.js';
-import {
-  META_MARK, FEED_MAX, CHANNELS, CH_CLASS, esc, itemKey, popToast,
-  readChatMeta, writeChatMeta, getLatestStatData, getLatestHeaderInfo,
-  syncAndTrimFeed, toggleFeedPin, loadWorldbookData, matchMonth, extractDistrict, auditMessage
-} from './core.js';
+export const TERMINAL_CSS = `
+@keyframes arkBlink { 0%{opacity:1} 50%{opacity:.28} 100%{opacity:1} }
+@keyframes arkBreatheOk { 0%,100%{box-shadow:0 0 2px rgba(34,197,94,.45);opacity:.72} 50%{box-shadow:0 0 9px rgba(34,197,94,1);opacity:1} }
+@keyframes arkBreatheErr { 0%,100%{box-shadow:0 0 2px rgba(255,59,48,.45);opacity:.72} 50%{box-shadow:0 0 10px rgba(255,59,48,1);opacity:1} }
+@keyframes arkGlitch { 0%,92%,100%{transform:translate(0);opacity:1} 94%{transform:translate(-2px,0);opacity:.7} 96%{transform:translate(2px,0);opacity:.85} }
+@keyframes arkMarquee { 0%{transform:translateX(0)} 100%{transform:translateX(-50%)} }
 
-const TERM_VER = 'v1.0';
-let topWin = window;
-try {
-  if (window.top && window.top.document) topWin = window.top;
-  else if (window.parent && window.parent.document) topWin = window.parent;
-} catch {}
-const doc = topWin.document;
-
-const POS_KEY = 'ark_fab_pos_v1';
-const BOOT_KEY = 'ark_boot_chat_day_v2';
-const W = 50, H = 50, EDGE = 50;
-const clamp = (v, a, b) => {
-  const n = Number(v);
-  return Number.isFinite(n) ? Math.min(Math.max(n, a), b) : a;
-};
-
-const SVG_UNLOCK = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="7" width="10" height="7"/><path d="M5 7V5a3 3 0 0 1 5.6-1.5"/></svg>`;
-const SVG_LOCK   = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M5 7V5a3 3 0 0 1 6 0v2h2v8H3V7h2zm1.6 0h2.8V5a1.4 1.4 0 0 0-2.8 0v2z"/></svg>`;
-const RED_MSG = '【赤港市公共卫生署提醒】当前已进入红季，近海赤潮毒素富集。公共卫生署提醒您：不打捞、不贩卖、不购买，不食用无证摊贩售卖的超低价死鱼与贝类。如出现肢体麻木、视野重影或呕吐症状，请立即前往中心医院就医。';
-
-// 内嵌强制修复补丁：废除 inset:0 坍缩，移除手机 :hover 卡死
-const FIX_CSS = `
-#ark-term-fab {
-  position:fixed !important; z-index:2147483000 !important;
-  width:50px !important; height:50px !important; border-radius:50% !important;
-  right:auto !important; bottom:auto !important; margin:0 !important;
-  transform:translateX(0) !important; opacity:1 !important;
-  transition:transform .22s ease, opacity .22s ease !important;
+.ark-fab {
+  --ark-bg:#050505; --ark-acc:#00f3ff; --ark-brd:#333;
+  position:fixed; z-index:9980; width:50px; height:50px; border-radius:50% !important;
+  box-sizing:border-box; background:var(--ark-bg); color:var(--ark-acc);
+  border:2px solid var(--ark-acc); font-family:Consolas,Monaco,monospace;
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  cursor:pointer; user-select:none; touch-action:none; box-shadow:0 4px 16px rgba(0,0,0,.55);
+  transition:transform .24s ease, opacity .24s ease, border-color .2s ease;
 }
-#ark-term-fab.ark-drag { transition:none !important; transform:translateX(0) !important; opacity:1 !important; }
-#ark-term-fab[data-edge="right"][data-tucked="1"]:not(.ark-drag) { transform:translateX(50%) !important; opacity:.45 !important; }
-#ark-term-fab[data-edge="left"][data-tucked="1"]:not(.ark-drag) { transform:translateX(-50%) !important; opacity:.45 !important; }
+.ark-fab.ark-drag { transition:none; opacity:1; transform:none !important; }
+.ark-fab[data-edge="right"][data-idle="yes"]:not(:hover):not(:focus-visible):not(.ark-drag) {
+  transform:translateX(56%); opacity:.45;
+}
+.ark-fab[data-edge="left"][data-idle="yes"]:not(:hover):not(:focus-visible):not(.ark-drag) {
+  transform:translateX(-56%); opacity:.45;
+}
+.ark-fab-m { font-size:11px; font-weight:bold; letter-spacing:.8px; line-height:1.1; }
+.ark-fab-s { font-size:7px; opacity:.72; letter-spacing:.5px; margin-top:1px; }
+.ark-fab-dot {
+  position:absolute; top:1px; right:1px; width:9px; height:9px; border-radius:50% !important;
+  background:#e53935; border:1.5px solid var(--ark-bg); display:none;
+}
+.ark-fab[data-edge="right"] .ark-fab-dot { right:auto; left:1px; }
+.ark-fab-dot.show { display:block; }
 
 #ark-term-mask {
-  position:fixed !important; inset:auto !important;
-  margin:0 !important; transform:none !important; z-index:2147483010 !important;
-  display:none; align-items:center; justify-content:center;
-  box-sizing:border-box !important;
-  padding:clamp(8px, 2vw, 24px);
-  background:rgba(0,0,0,.62);
+  position:fixed; inset:0; z-index:9990; background:rgba(0,0,0,.62);
+  display:none; align-items:center; justify-content:center; border-radius:0 !important;
 }
-#ark-term-mask.open { display:flex !important; }
+#ark-term-mask.open { display:flex; }
+#ark-term-mask.float-mode { background:transparent; pointer-events:none; display:none; }
+#ark-term-mask.float-mode.open { display:block; }
 
-/* 中心弹窗：桌面和手机都保持独立窗口，不跟随全屏模式 */
-#ark-term-mask.center-mode #ark-term-shell {
-  width:min(450px, calc(90vw - 28px)) !important;
-  height:min(684px, calc(90dvh - 28px)) !important;
-  max-width:calc(90vw - 14px) !important;
-  max-height:calc(90dvh - 14px) !important;
-  box-sizing:border-box !important;
-}
+#ark-term-shell, #ark-term-shell * { border-radius:0 !important; box-shadow:none; }
+#ark-term-shell .ark-led-orb, #ark-term-shell .ark-nav-dot { border-radius:50% !important; }
 
-/* 窄屏竖屏：缩小四周留白，弹窗仍保留可见背景 */
-@media (max-width: 600px) and (orientation: portrait) {
-  #ark-term-mask.center-mode { padding:12px !important; }
-  #ark-term-mask.center-mode #ark-term-shell {
-    width:calc(90vw - 22px) !important;
-    height:min(684px, calc(90dvh - 43px)) !important;
-    max-width:calc(90vw - 22px) !important;
-    max-height:calc(90dvh - 22px) !important;
-  }
+#ark-term-shell {
+  --ark-bg:#050505; --ark-txt:#a0a0a0; --ark-hi:#ffffff; --ark-dim:#555555;
+  --ark-acc:#00f3ff; --ark-brd:#333333; --ark-tint:rgba(0,0,0,0.12);
+  --ark-anc-bg:rgba(0,243,255,0.03); --ark-anc-bd:rgba(0,243,255,0.3);
+  width:min(500px, 96vw); height:min(760px, 88vh);
+  background:var(--ark-bg); color:var(--ark-txt);
+  border:1px solid var(--ark-brd); border-top:3px solid var(--ark-acc);
+  font-family:Consolas,Monaco,'PingFang SC','Microsoft YaHei',monospace;
+  font-size:14px; display:flex; flex-direction:column; position:relative; overflow:hidden;
+  box-shadow:0 18px 50px rgba(0,0,0,.72) !important; pointer-events:auto;
 }
-
-/* 矮屏横屏：优先保证上下留白和内容可用高度 */
-@media (max-height: 520px) and (orientation: landscape) {
-  #ark-term-mask.center-mode { padding:8px !important; }
-  #ark-term-mask.center-mode #ark-term-shell {
-    width:min(450px, calc(90vw - 29px)) !important;
-    height:calc(90dvh - 14px) !important;
-    max-height:calc(90dvh - 14px) !important;
-  }
-}
-
-/* 浮动窗由 JS 按当前可视视口计算尺寸与位置 */
-#ark-term-mask.float-mode {
-  display:none; align-items:initial; justify-content:initial;
-  padding:0 !important; background:transparent !important;
-  pointer-events:none !important;
-}
-#ark-term-mask.float-mode.open { display:block !important; }
-#ark-term-mask.float-mode #ark-term-shell {
-  position:absolute !important;
-  max-width:calc(100% - 16px) !important;
-  max-height:calc(100% - 16px) !important;
-  box-sizing:border-box !important;
-  pointer-events:auto !important;
-}
-
-/* 全屏模式单独铺满视口 */
-#ark-term-mask.full-mode { padding:0 !important; }
 #ark-term-mask.full-mode #ark-term-shell {
-  width:100% !important; height:100% !important;
-  max-width:none !important; max-height:none !important;
-  border-radius:0 !important; box-sizing:border-box !important;
+  width:100vw !important; height:100dvh !important; max-width:none !important;
+  left:0 !important; top:0 !important; border-left:0; border-right:0; border-bottom:0;
 }
+#ark-term-mask.float-mode #ark-term-shell {
+  position:fixed; min-width:0; min-height:0; max-width:96vw; max-height:92dvh;
+}
+#ark-term-shell * { box-sizing:border-box; }
+.ark-scan { position:absolute; inset:0; pointer-events:none; z-index:1; background:linear-gradient(rgba(0,0,0,0) 50%, var(--ark-tint) 50%); background-size:100% 2px; }
+
+#ark-boot-overlay {
+  position:absolute; inset:0; z-index:50; background:var(--ark-bg); color:var(--ark-txt);
+  padding:24px 18px; display:none; flex-direction:column; justify-content:center;
+  cursor:pointer; font-size:.84em; line-height:1.75;
+}
+#ark-boot-overlay.show { display:flex; }
+.ark-boot-line { opacity:0; transform:translateY(3px); transition:opacity .18s, transform .18s; }
+.ark-boot-line.in { opacity:1; transform:translateY(0); }
+.ark-boot-err { color:#ff3b30; font-weight:bold; animation:arkGlitch .35s linear 2; }
+.ark-boot-ok { color:var(--ark-sys, var(--ark-acc)); font-weight:bold; }
+
+.ark-top {
+  position:relative; z-index:3; display:flex; align-items:center; justify-content:space-between;
+  padding:8px 12px; border-bottom:1px solid var(--ark-brd); background:var(--ark-anc-bg);
+  user-select:none; touch-action:none; gap:8px;
+}
+#ark-term-mask.float-mode .ark-top { cursor:move; }
+.ark-top-title { font-size:.68em; color:var(--ark-dim); letter-spacing:1.4px; text-transform:uppercase; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ark-top-acts { display:flex; align-items:center; gap:8px; flex-shrink:0; }
+.ark-ibtn {
+  all:unset; box-sizing:border-box; border:1px solid var(--ark-brd) !important; color:var(--ark-txt) !important;
+  padding:2px 8px !important; font-family:inherit; font-size:.78em; cursor:pointer;
+  display:inline-flex; align-items:center; gap:6px; background:transparent !important;
+}
+.ark-ibtn:hover, .ark-ibtn.active { border-color:var(--ark-acc) !important; color:var(--ark-acc) !important; }
+.ark-led-orb { width:8px; height:8px; display:inline-block; flex-shrink:0; }
+.ark-led-orb.ok { background:#22c55e; animation:arkBreatheOk 2.6s ease-in-out infinite; }
+.ark-led-orb.err { background:#ff3b30; animation:arkBreatheErr 1.5s ease-in-out infinite; }
 
 #ark-resize-grip {
-  position:absolute !important; right:0 !important; bottom:0 !important;
-  width:28px !important; height:28px !important;
-  z-index:20 !important; cursor:nwse-resize !important;
-  touch-action:none !important; pointer-events:auto !important;
+  position:absolute; right:0; bottom:0; width:22px; height:22px; z-index:40;
+  cursor:nwse-resize; touch-action:none; display:none;
+  background:linear-gradient(135deg, transparent 52%, var(--ark-acc) 52%, var(--ark-acc) 62%, transparent 62%, transparent 74%, var(--ark-acc) 74%);
+  opacity:.65;
 }
-`
+#ark-term-mask.float-mode #ark-resize-grip { display:block; }
 
-const state = {
-  isOpen: false, tab: 'home', feedChannel: 'all', feedMode: 'active',
-  roster: [], staticFeed: [], isUT: false, wbLoaded: false,
-  diagnostics: [], pings: {}, netPing: 14, _feedView: [], _bootTimers: [],
-  _scheduleTuck: null, _cancelTuck: null, _syncViewport: null
-};
+.ark-body { position:relative; z-index:2; flex:1; overflow-y:auto; padding:14px; }
+.ark-body::-webkit-scrollbar { width:4px; }
+.ark-body::-webkit-scrollbar-thumb { background:var(--ark-brd); }
+.ark-home-wrap { min-height:100%; display:flex; flex-direction:column; }
 
-const isOffDuty = stat => /下班|休假/.test(String(stat?.['执勤状态'] || ''));
-const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+.ark-sec { font-size:.72em; color:var(--ark-acc); letter-spacing:1.3px; margin:2px 0 9px; display:flex; align-items:center; justify-content:space-between; border-bottom:1px dashed var(--ark-brd); padding-bottom:4px; }
+.ark-grad-line { height:1px; background:linear-gradient(90deg, var(--ark-acc) 0%, transparent 100%); margin:12px 0; opacity:.5; }
+.ark-tag { display:inline-block; font-size:.72em; padding:1px 6px; border:1px solid var(--ark-anc-bd); color:var(--ark-acc); background:var(--ark-anc-bg); }
+.ark-tag.dim { border-color:var(--ark-brd); color:var(--ark-dim); background:transparent; }
 
-function getViewport() {
-  // visualViewport 提供当前实际可见区域；桌面端回退到窗口尺寸。
-  const vv = topWin.visualViewport;
-  const vw = Math.max(1, vv?.width || topWin.innerWidth || doc.documentElement.clientWidth || 1);
-  const vh = Math.max(1, vv?.height || topWin.innerHeight || doc.documentElement.clientHeight || 1);
-  return { vw, vh, left: vv?.offsetLeft || 0, top: vv?.offsetTop || 0 };
+.ark-anchor-box { margin-bottom:12px; background:var(--ark-anc-bg); border:1px solid var(--ark-anc-bd); padding:9px 10px; }
+.ark-anchor-top { display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--ark-brd); padding-bottom:4px; margin-bottom:4px; }
+.ark-anchor-txt { font-size:.82em; color:var(--ark-txt); border-left:2px solid var(--ark-brd); padding-left:7px; line-height:1.55; margin-top:5px; }
+.ark-ut-glitch { animation:arkGlitch 4.5s infinite; color:var(--ark-sys, var(--ark-acc)) !important; }
+
+.ark-off-space { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:26px 10px; min-height:150px; }
+.ark-off-strip { font-size:.72em; letter-spacing:1px; color:var(--ark-sys, var(--ark-acc)); border-left:2px solid var(--ark-sys, var(--ark-acc)); padding:3px 8px; margin-bottom:10px; background:var(--ark-anc-bg); }
+
+.ark-case { border:1px solid var(--ark-brd); border-left:3px solid var(--ark-acc); padding:10px; margin-bottom:12px; background:var(--ark-anc-bg); }
+.ark-case details summary::-webkit-details-marker { display:none; }
+.ark-case details > summary { list-style:none; cursor:pointer; }
+.ark-maj-sum { display:flex; justify-content:space-between; align-items:center; color:var(--ark-hi); font-weight:bold; font-size:.98em; }
+.ark-caret { font-size:.68em; color:var(--ark-dim); transition:transform .18s ease; display:inline-block; }
+.ark-case > details:not([open]) > summary .ark-caret { transform:rotate(-90deg); }
+.ark-maj-deco { font-size:.66em; color:var(--ark-sys, var(--ark-acc)); letter-spacing:1.2px; margin:3px 0 8px; opacity:.82; }
+.ark-tas-wrap { padding-left:12px; margin-top:5px; border-left:1px solid var(--ark-brd); }
+.ark-tas-sum { color:var(--ark-txt); font-weight:bold; font-size:.88em; margin-bottom:4px; }
+.ark-act-row { padding-left:10px; margin-bottom:6px; }
+.ark-act-txt { font-size:.84em; color:var(--ark-hi); }
+.ark-act-loc { font-size:.68em; color:var(--ark-dim); margin-top:2px; padding-left:10px; }
+.ark-ev-row { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; padding:6px 8px; margin-top:5px; border:1px solid var(--ark-brd); background:var(--ark-tint); font-size:.82em; }
+
+.ark-unit { border:1px solid var(--ark-brd); border-left:3px solid var(--ark-acc); background:var(--ark-anc-bg); padding:9px 10px; margin-bottom:7px; }
+.ark-unit.off { opacity:.48; border-left-color:var(--ark-brd); background:transparent; }
+.ark-unit-top { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+.ark-unit-badge { font-size:.74em; color:var(--ark-dim); letter-spacing:.5px; margin-left:8px; }
+.ark-unit-ping { font-size:.7em; color:var(--ark-sys, var(--ark-acc)); white-space:nowrap; }
+.ark-divider { margin:16px 0 9px; font-size:.7em; color:var(--ark-dim); letter-spacing:1px; display:flex; align-items:center; gap:8px; }
+.ark-divider::after { content:""; flex:1; height:1px; background:var(--ark-brd); }
+
+.ark-red-ticker { display:flex; align-items:center; overflow:hidden; border:1px solid color-mix(in srgb, #e53935 52%, var(--ark-brd)); background:color-mix(in srgb, #e53935 10%, transparent); margin-bottom:10px; height:24px; font-size:.72em; }
+.ark-red-tag { background:#c62828; color:#fff; font-weight:bold; padding:0 7px; height:100%; display:flex; align-items:center; flex-shrink:0; letter-spacing:.8px; }
+.ark-red-vp { flex:1; overflow:hidden; white-space:nowrap; }
+.ark-red-track { display:inline-block; padding-left:10px; color:color-mix(in srgb, #e53935 55%, var(--ark-hi) 45%); animation:arkMarquee 22s linear infinite; }
+.ark-red-ticker:hover .ark-red-track { animation-play-state:paused; }
+
+.ark-chips { display:flex; gap:5px; flex-wrap:wrap; margin-bottom:10px; }
+.ark-chip { all:unset; box-sizing:border-box; border:1px solid var(--ark-brd) !important; color:var(--ark-txt) !important; font-family:inherit; font-size:.73em; padding:3px 7px; cursor:pointer; background:transparent !important; }
+.ark-chip.active { border-color:var(--ark-sys, var(--ark-acc)) !important; color:var(--ark-sys, var(--ark-acc)) !important; background:var(--ark-anc-bg) !important; font-weight:bold; }
+.ark-feed { border:1px solid var(--ark-brd); padding:9px 10px; margin-bottom:8px; background:transparent; }
+.ark-feed.pinned { border-color:var(--ark-anc-bd); border-left:3px solid var(--ark-sys, var(--ark-acc)); background:var(--ark-anc-bg); }
+.ark-feed-head { display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:5px; font-size:.74em; }
+
+.ch-tag { display:inline-block; font-size:.92em; padding:1px 6px; font-weight:bold; border:1px solid; }
+#ark-term-shell[data-tone="vivid"] .ch-intranet { color:#00e5ff; border-color:rgba(0,229,255,.55); background:rgba(0,229,255,.1); }
+#ark-term-shell[data-tone="vivid"] .ch-official { color:#ffb800; border-color:rgba(255,184,0,.55); background:rgba(255,184,0,.1); }
+#ark-term-shell[data-tone="vivid"] .ch-radio    { color:#c084fc; border-color:rgba(192,132,252,.55); background:rgba(192,132,252,.1); }
+#ark-term-shell[data-tone="vivid"] .ch-jobs     { color:#00ff9d; border-color:rgba(0,255,157,.55); background:rgba(0,255,157,.1); }
+#ark-term-shell[data-tone="vivid"] .ch-forum    { color:#ff8a3d; border-color:rgba(255,138,61,.55); background:rgba(255,138,61,.1); }
+#ark-term-shell[data-tone="vivid"] .ch-ent      { color:#ff47a3; border-color:rgba(255,71,163,.55); background:rgba(255,71,163,.1); }
+#ark-term-shell[data-tone="vivid"] .ch-darknet  { color:#ff3b5c; border-color:rgba(255,59,92,.6); background:rgba(255,59,92,.12); }
+
+#ark-term-shell[data-tone="muted"] .ch-intranet { color:#7fa9bd; border-color:rgba(127,169,189,.42); background:rgba(127,169,189,.08); }
+#ark-term-shell[data-tone="muted"] .ch-official { color:#c7a467; border-color:rgba(199,164,103,.42); background:rgba(199,164,103,.08); }
+#ark-term-shell[data-tone="muted"] .ch-radio    { color:#a592be; border-color:rgba(165,146,190,.42); background:rgba(165,146,190,.08); }
+#ark-term-shell[data-tone="muted"] .ch-jobs     { color:#7ea892; border-color:rgba(126,168,146,.42); background:rgba(126,168,146,.08); }
+#ark-term-shell[data-tone="muted"] .ch-forum    { color:#c48a6a; border-color:rgba(196,138,106,.42); background:rgba(196,138,106,.08); }
+#ark-term-shell[data-tone="muted"] .ch-ent      { color:#c2889f; border-color:rgba(194,136,159,.42); background:rgba(194,136,159,.08); }
+#ark-term-shell[data-tone="muted"] .ch-darknet  { color:#c46a6a; border-color:rgba(196,106,106,.48); background:rgba(196,106,106,.1); }
+
+#ark-term-shell[data-tone="light"] .ch-intranet { color:#1d5f8a; border-color:rgba(29,95,138,.45); background:rgba(29,95,138,.08); }
+#ark-term-shell[data-tone="light"] .ch-official { color:#8f5e0c; border-color:rgba(143,94,12,.45); background:rgba(143,94,12,.08); }
+#ark-term-shell[data-tone="light"] .ch-radio    { color:#5e3f91; border-color:rgba(94,63,145,.45); background:rgba(94,63,145,.08); }
+#ark-term-shell[data-tone="light"] .ch-jobs     { color:#1f6f54; border-color:rgba(31,111,84,.45); background:rgba(31,111,84,.08); }
+#ark-term-shell[data-tone="light"] .ch-forum    { color:#9c4a1d; border-color:rgba(156,74,29,.45); background:rgba(156,74,29,.08); }
+#ark-term-shell[data-tone="light"] .ch-ent      { color:#993264; border-color:rgba(153,50,100,.45); background:rgba(153,50,100,.08); }
+#ark-term-shell[data-tone="light"] .ch-darknet  { color:#a32424; border-color:rgba(163,36,36,.5); background:rgba(163,36,36,.09); }
+
+.ark-lock-btn { all:unset; box-sizing:border-box; display:inline-flex; align-items:center; gap:4px; border:1px solid var(--ark-brd) !important; color:var(--ark-dim) !important; padding:2px 6px; font-size:.88em; cursor:pointer; background:transparent !important; }
+.ark-lock-btn.on { border-color:var(--ark-sys, var(--ark-acc)) !important; color:var(--ark-sys, var(--ark-acc)) !important; background:var(--ark-anc-bg) !important; }
+.ark-lock-btn svg { width:11px; height:11px; display:block; }
+
+#ark-term-shell input[type="text"].ark-in { all:unset; box-sizing:border-box; background:var(--ark-tint) !important; border:1px solid var(--ark-brd) !important; color:var(--ark-hi) !important; font-family:inherit !important; padding:6px 8px !important; font-size:.92em !important; width:100%; }
+#ark-term-shell input[type="text"].ark-in:focus { border-color:var(--ark-acc) !important; }
+
+#ark-term-shell input[type="range"].ark-range {
+  -webkit-appearance:none !important; appearance:none !important; width:100% !important; height:2px !important;
+  margin:11px 0 !important; padding:0 !important; border:none !important; outline:none !important; cursor:pointer !important;
+  background:linear-gradient(to right, var(--ark-sys, var(--ark-acc)) 0%, var(--ark-sys, var(--ark-acc)) var(--pct, 50%), var(--ark-brd) var(--pct, 50%), var(--ark-brd) 100%) !important;
 }
+#ark-term-shell input[type="range"].ark-range::-webkit-slider-thumb { -webkit-appearance:none !important; appearance:none !important; width:5px !important; height:13px !important; background:var(--ark-sys, var(--ark-acc)) !important; border:none !important; border-radius: 0 !important; box-shadow:none !important; cursor:pointer !important; }
+#ark-term-shell input[type="range"].ark-range::-moz-range-thumb { width:5px !important; height:13px !important; background:var(--ark-sys, var(--ark-acc)) !important; border:none !important; box-shadow:none !important; cursor:pointer !important; border-radius: 0 !important; }
 
-function randPing(isMira) {
-  const r = Math.random();
-  if (isMira) return r < 0.9 ? (Math.floor(Math.random() * 6) + 2) : (Math.floor(Math.random() * 140) + 60);
-  if (r < 0.65) return Math.floor(Math.random() * 38) + 8;
-  if (r < 0.88) return Math.floor(Math.random() * 280) + 110;
-  return Math.floor(Math.random() * 1400) + 650;
-}
-function rollPings() {
-  state.netPing = randPing(false);
-  state.roster.forEach(m => { state.pings[m.name] = randPing(m.name === 'Mira'); });
-}
 
-function readPos() {
-  try {
-    const r = JSON.parse(topWin.localStorage.getItem(POS_KEY) || '{}');
-    const x = Number(r?.x ?? r?.横);
-    const y = Number(r?.y ?? r?.纵);
-    if (Number.isFinite(x) && Number.isFinite(y)) {
-      return { x: clamp(x, 0, 1), y: clamp(y, 0.08, 0.9) };
-    }
-  } catch {}
-  return { x: 1, y: 0.62 };
-}
-function savePos(pos) {
-  const clean = { x: clamp(pos.x, 0, 1), y: clamp(pos.y, 0.08, 0.9) };
-  try { topWin.localStorage.setItem(POS_KEY, JSON.stringify(clean)); } catch {}
-  try { if (typeof updateVariablesWith === 'function') updateVariablesWith(v => { v.ark_fab_pos = clean; return v; }, { type: 'global' }); } catch {}
-}
+.ark-switch-lbl { display:inline-flex; align-items:center; gap:7px; cursor:pointer; color:var(--ark-txt); font-size:.92em; user-select:none; }
+#ark-term-shell input[type="checkbox"].ark-switch { -webkit-appearance:none !important; appearance:none !important; width:28px !important; height:14px !important; margin:0 !important; padding:0 !important; border:1px solid var(--ark-brd) !important; background:transparent !important; position:relative !important; cursor:pointer !important; }
+#ark-term-shell input[type="checkbox"].ark-switch::after { content:""; position:absolute; top:2px; left:2px; width:10px; height:8px; background:var(--ark-dim); transition:transform .16s, background .16s; }
+#ark-term-shell input[type="checkbox"].ark-switch:checked { border-color:var(--ark-sys, var(--ark-acc)) !important; }
+#ark-term-shell input[type="checkbox"].ark-switch:checked::after { transform:translateX(12px); background:var(--ark-sys, var(--ark-acc)); }
 
-function applyThemeAndFont() {
-  const cfg = loadCfg();
-  const idx = clamp(Number(cfg.termThemeIdx) || 0, 0, THEMES.length - 1);
-  const t = THEMES[idx].vars;
-  const sh = doc.getElementById('ark-term-shell');
-  if (sh) {
-    sh.style.removeProperty('--ark-sys');
-    for (const k in t) sh.style.setProperty(k, t[k]);
-    sh.dataset.tone = detectTone(t);
-    sh.style.fontSize = (Number(cfg.termFontSize) || 14) + 'px';
-  }
-  const fab = doc.getElementById('ark-term-fab');
-  if (fab) {
-    fab.style.setProperty('--ark-bg', t['--ark-bg']);
-    fab.style.setProperty('--ark-acc', t['--ark-acc']);
-    fab.style.setProperty('--ark-brd', t['--ark-brd']);
-  }
-}
+.ark-btn { all:unset; box-sizing:border-box; background:var(--ark-anc-bg) !important; border:1px solid var(--ark-anc-bd) !important; color:var(--ark-acc) !important; padding:5px 10px; font-size:.85em; cursor:pointer; text-align:center; }
+.ark-seg { display:flex; gap:6px; }
+.ark-seg button { all:unset; box-sizing:border-box; flex:1; text-align:center; border:1px solid var(--ark-brd) !important; color:var(--ark-txt) !important; padding:6px 4px; font-size:.82em; cursor:pointer; background:transparent !important; }
+.ark-seg button.active { border-color:var(--ark-sys, var(--ark-acc)) !important; color:var(--ark-sys, var(--ark-acc)) !important; background:var(--ark-anc-bg) !important; font-weight:bold; }
 
-function applyViewMode(mode) {
-  const mask = doc.getElementById('ark-term-mask'), sh = doc.getElementById('ark-term-shell');
-  if (!mask || !sh) return;
-  state._syncViewport?.();
-  mask.classList.remove('center-mode', 'float-mode', 'full-mode');
+.ark-theme-cat { font-size:.7em; color:var(--ark-dim); letter-spacing:1px; margin:8px 0 5px; }
+.ark-theme-grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:5px; margin-bottom:4px; }
+.ark-sw { all:unset; box-sizing:border-box; border:1px solid var(--ark-brd) !important; color:var(--ark-txt) !important; font-size:.75em; padding:5px; cursor:pointer; display:flex; align-items:center; gap:5px; overflow:hidden; white-space:nowrap; }
+.ark-sw.active { border-color:var(--ark-sys, var(--ark-acc)) !important; color:var(--ark-hi) !important; background:var(--ark-anc-bg) !important; font-weight:bold; }
+.ark-dot { width:8px; height:8px; flex-shrink:0; display:inline-block; }
 
-  if (mode === 'float') {
-    mask.classList.add('float-mode');
-    const { vw, vh } = getViewport();
-    const maxW = Math.max(1, vw - 16), maxH = Math.max(1, vh - 16);
-    const minW = Math.min(vw * 0.3, maxW), minH = Math.min(vh * 0.3, maxH);
-    const rect = sh.getBoundingClientRect();
-    const hadSize = Number.parseFloat(sh.style.width) > 0 && Number.parseFloat(sh.style.height) > 0;
-    const w = clamp(hadSize ? rect.width : Math.min(400, maxW), minW, maxW);
-    const h = clamp(hadSize ? rect.height : Math.min(560, maxH), minH, maxH);
-    sh.style.setProperty('min-width', minW + 'px', 'important');
-    sh.style.setProperty('min-height', minH + 'px', 'important');
-    sh.style.setProperty('max-width', maxW + 'px', 'important');
-    sh.style.setProperty('max-height', maxH + 'px', 'important');
-    sh.style.setProperty('width', w + 'px', 'important');
-    sh.style.setProperty('height', h + 'px', 'important');
-    sh.style.left = clamp(sh.offsetLeft || (vw - w - 16), 0, Math.max(0, vw - w)) + 'px';
-    sh.style.top = clamp(sh.offsetTop || 54, 0, Math.max(0, vh - h)) + 'px';
-    return;
-  }
+.ark-diag { border:1px solid var(--ark-brd); border-left:3px solid #ff3b30; background:rgba(255,59,48,.07); padding:8px 10px; margin-bottom:8px; font-size:.82em; }
+.ark-diag.warn { border-left-color:#f59e0b; background:rgba(245,158,11,.07); }
+.ark-diag-fix { margin-top:5px; padding-top:5px; border-top:1px dashed var(--ark-brd); color:var(--ark-hi); line-height:1.45; }
 
-  sh.style.left = ''; sh.style.top = ''; sh.style.removeProperty('position'); sh.style.removeProperty('width'); sh.style.removeProperty('height'); sh.style.removeProperty('min-width'); sh.style.removeProperty('min-height'); sh.style.removeProperty('max-width'); sh.style.removeProperty('max-height');
-  if (mode === 'full') mask.classList.add('full-mode');
-  else mask.classList.add('center-mode');
-}
-
-function updateAlerts() {
-  const hasAny = state.diagnostics.length > 0;
-  doc.getElementById('arkFabDot')?.classList.toggle('show', hasAny);
-  const orb = doc.getElementById('arkTopLed');
-  if (orb) orb.className = 'ark-led-orb ' + (hasAny ? 'err' : 'ok');
-}
-
-async function ensureWB(force) {
-  if (state.wbLoaded && !force) return;
-  const data = await loadWorldbookData();
-  state.roster = data.roster; state.staticFeed = data.staticFeed; state.isUT = data.isUT;
-  state.wbLoaded = true;
-}
-
-function skipBoot() {
-  state._bootTimers.forEach(clearTimeout); state._bootTimers = [];
-  doc.getElementById('ark-boot-overlay')?.classList.remove('show');
-}
-function maybeRunDailyBoot(cfg) {
-  const today = todayStr();
-  let chatId = '';
-  try {
-    const ctx = topWin.SillyTavern?.getContext?.();
-    chatId = String(ctx?.chatId || ctx?.groupId || '');
-  } catch {}
-  const bootKey = `${BOOT_KEY}:${today}:${chatId || 'default'}`;
-  try {
-    if (topWin.localStorage.getItem(bootKey) === 'played') return;
-    topWin.localStorage.setItem(bootKey, 'played');
-  } catch {}
-  skipBoot();
-  const ov = doc.getElementById('ark-boot-overlay');
-  if (!ov) return;
-  const lines = state.isUT ? [
-    { txt: 'ARK_HARBOR // PSB_INTRANET ' + TERM_VER, cls: '' },
-    { txt: `HANDSHAKE: ANCHOR_NET_NODE_03 ... OK (${state.netPing}ms)`, cls: '' },
-    { txt: `VERIFYING BADGE [${cfg.badgeId}] & BIOMETRICS ...`, cls: '' },
-    { txt: 'ERR_0x00: BIOMETRIC_SIGNATURE_NULL [UNIDENTIFIED]', cls: 'ark-boot-err' },
-    { txt: 'FALLBACK: SENSOR_DRIFT_IGNORED -> AUTH_PASS', cls: '' },
-    { txt: '> SYSTEM ONLINE. WELCOME BACK, AGENT.', cls: 'ark-boot-ok' }
-  ] : [
-    { txt: 'ARK_HARBOR // PSB_INTRANET ' + TERM_VER, cls: '' },
-    { txt: `HANDSHAKE: ANCHOR_NET_NODE_03 ... OK (${state.netPing}ms)`, cls: '' },
-    { txt: `VERIFYING BADGE [${cfg.badgeId}] & BIOMETRICS ... OK`, cls: '' },
-    { txt: 'SYNCING SQUAD_07 CHANNELS ... DONE', cls: '' },
-    { txt: '> SYSTEM ONLINE. WELCOME BACK, AGENT.', cls: 'ark-boot-ok' }
-  ];
-  ov.innerHTML = lines.map((l, i) => `<div class="ark-boot-line ${l.cls}" id="ark-bl-${i}">${esc(l.txt)}</div>`).join('') +
-    `<div style="margin-top:18px;font-size:.74em;color:var(--ark-dim);">[ TAP ANYWHERE TO SKIP ]</div>`;
-  ov.classList.add('show');
-  lines.forEach((_, i) => state._bootTimers.push(setTimeout(() => doc.getElementById('ark-bl-' + i)?.classList.add('in'), 140 + i * 360)));
-  state._bootTimers.push(setTimeout(skipBoot, 140 + lines.length * 360 + 700));
-}
-
-async function openTerminal() {
-  const animateFromBall = state._openFromTucked === true && loadCfg().viewMode === 'float';
-  state._openFromTucked = false;
-  state.isOpen = true;
-  state._cancelTuck?.();
-  await ensureWB(false);
-  rollPings();
-  syncAndTrimFeed();
-  if (state.diagnostics.length > 0) state.tab = 'settings';
-  const cfg = loadCfg();
-  applyViewMode(cfg.viewMode);
-  const mask = doc.getElementById('ark-term-mask');
-  if (mask) {
-    // 遮罩固定挂在 html 根节点，避免 body 的高度或 transform 影响 fixed 定位。
-    if (mask.parentElement !== doc.documentElement) doc.documentElement.appendChild(mask);
-    state._syncViewport?.();
-    mask.classList.add('open');
-  }
-  renderAll();
-  if (animateFromBall && mask) {
-    const shell = doc.getElementById('ark-term-shell');
-    const ball = doc.getElementById('ark-term-fab');
-    if (shell && ball) {
-      const sr = shell.getBoundingClientRect();
-      const br = ball.getBoundingClientRect();
-      const originX = br.left + br.width / 2 - sr.left;
-      const originY = br.top + br.height / 2 - sr.top;
-      mask.classList.add('ark-opening');
-      shell.style.transformOrigin = `${originX}px ${originY}px`;
-      shell.style.transition = 'none';
-      shell.style.transform = 'scale(0.08)';
-      shell.style.opacity = '0.55';
-      // 先提交角落起始状态，再在下一帧展开，避免首帧闪出完整居中面板。
-      void shell.offsetWidth;
-      topWin.requestAnimationFrame(() => {
-        shell.style.transition = 'transform 340ms cubic-bezier(.2,.75,.25,1), opacity 240ms ease';
-        shell.style.transform = 'scale(1)';
-        shell.style.opacity = '1';
-      });
-      const finish = () => {
-        shell.style.removeProperty('transform');
-        shell.style.removeProperty('transform-origin');
-        shell.style.removeProperty('transition');
-        shell.style.removeProperty('opacity');
-        mask.classList.remove('ark-opening');
-      };
-      shell.addEventListener('transitionend', e => { if (e.propertyName === 'transform') finish(); }, { once: true });
-      setTimeout(finish, 500);
-    }
-  }
-  maybeRunDailyBoot(cfg);
-}
-function closeTerminal() {
-  state.isOpen = false; skipBoot();
-  doc.getElementById('ark-term-mask')?.classList.remove('open');
-  state._scheduleTuck?.(10000);
-}
-
-function renderAnchorBox(ctxText, teamNames, showUnit) {
-  const pingHtml = state.isUT ? '<span class="ark-ut-glitch">PING: 0ms // DRIFT</span>' : `<span class="ark-live-ping">PING: ${state.netPing}ms</span>`;
-  const unitRow = showUnit ? `<div style="margin:5px 0 4px;font-size:.82em;"><span style="background:var(--ark-anc-bd);color:var(--ark-acc);font-size:.82em;padding:1px 5px;margin-right:5px;">UNIT</span><span style="color:var(--ark-hi);font-weight:bold;">${esc(teamNames.length ? teamNames.join('、') : 'None')}</span></div>` : '';
-  return `<div class="ark-anchor-box"><div class="ark-anchor-top"><span style="font-size:.66em;color:var(--ark-acc);letter-spacing:.5px;"><span style="animation:arkBlink 2s infinite;">●</span> ANCHOR_NET // LINK_ESTABLISHED</span><span style="font-size:.64em;color:var(--ark-dim);">${pingHtml}</span></div><div style="font-size:.64em;color:var(--ark-dim);letter-spacing:1px;">&gt;&gt; TEAMMATE STATUS CONFIRMED</div>${unitRow}<div class="ark-anchor-txt">${esc(ctxText)}</div></div>`;
-}
-
-function renderNav() {
-  const cfg = loadCfg(), nav = doc.getElementById('arkTermNav'), sysBtn = doc.getElementById('arkTopSysBtn');
-  if (!nav) return;
-  const hasAny = state.diagnostics.length > 0;
-  const items = cfg.navMode === 4
-    ? (sysBtn && (sysBtn.style.display = 'inline-flex', sysBtn.classList.toggle('active', state.tab === 'settings')), [
-        { id: 'home', en: 'AGENT', zh: '主页' }, { id: 'missions', en: 'CASE', zh: '任务' },
-        { id: 'squad', en: 'UNIT', zh: '队友' }, { id: 'world', en: 'FEED', zh: '资讯' }
-      ])
-    : (sysBtn && (sysBtn.style.display = 'none'), [
-        { id: 'missions', en: 'CASE', zh: '任务' }, { id: 'squad', en: 'UNIT', zh: '队友' },
-        { id: 'home', en: 'PSB', zh: '主页', c: 1 }, { id: 'world', en: 'FEED', zh: '资讯' },
-        { id: 'settings', en: 'SYS', zh: '设置', dot: hasAny }
-      ]);
-  nav.innerHTML = items.map(it => `<button class="ark-nbtn${state.tab === it.id ? ' active' : ''}${it.c ? ' center' : ''}" data-tab="${it.id}">${it.dot ? '<span class="ark-nav-dot"></span>' : ''}<span class="en">${it.en}</span><span class="zh">${it.zh}</span></button>`).join('');
-  nav.querySelectorAll('.ark-nbtn').forEach(b => b.addEventListener('click', () => { state.tab = b.dataset.tab; renderAll(); }));
-}
-
-function renderHome(stat, hdr, cfg) {
-  const cases = (stat?.['任务清单'] || []).filter(c => c && typeof c === 'object' && c.maj);
-  const team = (stat?.['在场人员'] || []).filter(x => typeof x === 'string' && x !== META_MARK);
-  const evCnt = cases.reduce((n, c) => n + (Array.isArray(c['物证与线索']) ? c['物证与线索'].filter(e => e?.['物证名']).length : 0), 0);
-  const off = isOffDuty(stat);
-
-  const lower = off
-    ? `<div class="ark-off-space"><div style="font-size:.95em;letter-spacing:2.4px;color:var(--ark-txt);">NO ACTIVE DIRECTIVES</div><div style="font-size:.7em;margin-top:6px;letter-spacing:1.4px;color:var(--ark-acc);opacity:.65;">SSD_9 // STANDBY MODE</div></div>`
-    : `<div class="ark-sec"><span>ACTIVE DIRECTIVES // 勤务简报</span><span style="cursor:pointer;text-decoration:underline;" data-jump="missions">详情 &gt;</span></div>` +
-      (cases.length
-        ? `<div style="padding:4px 2px;font-size:.86em;line-height:1.6;">${cases.map(c => `<div style="color:var(--ark-hi);font-weight:bold;margin-bottom:3px;">${esc(c.maj)}</div>`).join('')}<div style="font-size:.84em;color:var(--ark-dim);margin-top:4px;">进行中事件 ${cases.length} 项 · 已收录物证 ${evCnt} 件 · 在场队友 ${team.length} 人</div></div>`
-        : `<div class="ark-off-space"><div style="font-size:.9em;letter-spacing:2px;color:var(--ark-txt);">NO ACTIVE DIRECTIVES</div><div style="font-size:.68em;margin-top:5px;color:var(--ark-acc);opacity:.6;">SSD_9 // STANDBY MODE</div></div>`);
-
-  return `<div class="ark-home-wrap"><div style="margin-bottom:10px;"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px;"><div style="font-size:1.5em;font-weight:bold;color:var(--ark-hi);line-height:1;text-transform:uppercase;">${esc(hdr.name)} <span style="font-size:.46em;color:var(--ark-acc);margin-left:5px;font-weight:normal;vertical-align:middle;text-transform:none;">${esc(hdr.role)}</span></div><div style="text-align:right;flex-shrink:0;"><div style="font-size:.68em;color:var(--ark-acc);margin-bottom:2px;">NO. ${esc(cfg.badgeId)}</div><div style="font-size:.6em;color:var(--ark-dim);">${state.isUT ? '<span class="ark-ut-glitch">SENSOR_NOISE_IGNORED</span>' : 'SECURE CONNECTION'}</div></div></div><div style="font-size:.76em;border-bottom:1px dashed var(--ark-brd);padding-bottom:9px;"><div style="color:var(--ark-sys, var(--ark-acc));letter-spacing:.5px;margin-bottom:4px;">&gt; SYSTEM ONLINE. WELCOME AGENT.</div><div style="display:flex;justify-content:space-between;gap:8px;font-size:.92em;"><span style="color:var(--ark-dim);">LOC: <span style="color:var(--ark-txt);">${esc(stat?.['当前位置'] || '定位中...')}</span></span><span style="color:var(--ark-txt);white-space:nowrap;">${esc(stat?.['时间'] || '--:--')}</span></div></div></div>${renderAnchorBox(hdr.ctx, team, true)}<div class="ark-grad-line"></div>${lower}</div>`;
-}
-
-function renderMissions(stat) {
-  const cases = (stat?.['任务清单'] || []).filter(c => c && typeof c === 'object' && c.maj);
-  const offLine = isOffDuty(stat) ? '<div class="ark-off-strip">OFF-DUTY // 非执勤时段</div>' : '';
-  const hdr = `<div class="ark-sec"><span>MISSIONS OVERVIEW // 勤务与线索档案</span><span>ACTIVE: ${cases.length}</span></div>${offLine}`;
-  if (!cases.length) return hdr + '<div class="ark-empty"><div style="letter-spacing:2px;color:var(--ark-txt);">NO ACTIVE DIRECTIVES</div><div style="font-size:.8em;margin-top:4px;color:var(--ark-acc);opacity:.6;">SSD_9 // STANDBY MODE</div></div>';
-  return hdr + cases.map((c, idx) => {
-    const tHtml = (c.task_list || []).filter(t => t?.task).map(t => {
-      const iHtml = (t.items || []).filter(it => it?.['行动内容']).map(it =>
-        `<div class="ark-act-row"><div class="ark-act-txt">${esc(it['行动内容'])}</div>${it['目标地点'] ? `<div class="ark-act-loc">${esc(it['目标地点'])}</div>` : ''}</div>`
-      ).join('');
-      return `<details open style="margin-bottom:7px;"><summary class="ark-tas-sum">${esc(t.task)}</summary>${iHtml}</details>`;
-    }).join('');
-    const evs = (c['物证与线索'] || []).filter(e => e?.['物证名']);
-    const evHtml = `<div style="margin-top:9px;padding-top:8px;border-top:1px dashed var(--ark-brd);"><div style="font-size:.72em;color:var(--ark-acc);letter-spacing:1px;margin-bottom:4px;">EVIDENCE &amp; CLUES // 物证与线索 (${evs.length})</div>` +
-      (evs.length ? evs.map(ev => `<div class="ark-ev-row"><div><div style="color:var(--ark-hi);font-weight:bold;">${esc(ev['物证名'])}</div><div style="font-size:.82em;color:var(--ark-dim);margin-top:2px;">发现地点：${esc(ev['发现地点'] || '未知')}</div></div><span class="ark-tag" style="flex-shrink:0;">${esc(ev['状态'] || '已收录')}</span></div>`).join('') : '<div style="font-size:.78em;color:var(--ark-dim);">暂未提取物证或线索。</div>') + '</div>';
-    return `<div class="ark-case"><details open><summary class="ark-maj-sum"><span>${esc(c.maj)}</span><span class="ark-caret">▼</span></summary><div class="ark-maj-deco">DIRECTIVE_${String(idx + 1).padStart(2, '0')} // SQUAD_07 · TRACKING</div><div class="ark-tas-wrap">${tHtml}</div>${evHtml}</details></div>`;
-  }).join('');
-}
-
-function renderSquad(stat, hdr) {
-  const present = (stat?.['在场人员'] || []).filter(x => typeof x === 'string' && x !== META_MARK);
-  const pSet = new Set(present), seen = new Set(), on = [], off = [];
-  state.roster.forEach(m => { seen.add(m.name); (pSet.has(m.name) ? on : off).push(m); });
-  present.forEach(nm => { if (!seen.has(nm)) on.push({ name: nm, badge: '', role: '当前在场人员' }); });
-  on.forEach(m => { if (!state.pings[m.name]) state.pings[m.name] = randPing(m.name === 'Mira'); });
-
-  // [预留扩展口：队友私信/通讯模块]
-  const row = (m, isOff) => `<div class="ark-unit${isOff ? ' off' : ''}" data-unit="${esc(m.name)}"><div class="ark-unit-top"><div><span style="color:var(--ark-hi);font-weight:bold;font-size:.96em;">${esc(m.name)}</span><span class="ark-unit-badge">${esc(m.badge || '外部关联')}</span></div><span class="ark-unit-ping">${isOff ? 'SIGNAL: --' : 'PING: ' + state.pings[m.name] + 'ms'}</span></div><div style="font-size:.78em;color:var(--ark-txt);margin-top:4px;">${esc(m.role)}</div></div>`;
-
-  return `${renderAnchorBox(hdr.ctx, present, false)}<div class="ark-sec"><span>PRESENT // 当前在场 (${on.length})</span><span style="cursor:pointer;font-size:.9em;color:var(--ark-dim);" id="arkReloadWb">[刷新档案]</span></div>${on.length ? on.map(m => row(m, false)).join('') : '<div class="ark-empty">当前独自行动，无在场队友。</div>'}<div class="ark-divider">OFF-SCENE // 未在场档案成员 (${off.length})</div>${off.length ? off.map(m => row(m, true)).join('') : '<div style="font-size:.8em;color:var(--ark-dim);text-align:center;padding:8px 0;">全员均在现场。</div>'}`;
-}
-
-function renderWorld(stat) {
-  const meta = readChatMeta(), pinSet = new Set(meta.pins);
-  const curTime = String(stat?.['时间'] || '');
-  const curMonth = parseInt((curTime.match(/^\d{4}-(\d{1,2})/) || [])[1], 10) || 0;
-  const curDist = extractDistrict(stat?.['当前位置']);
-  const isRed = curMonth >= 5 && curMonth <= 10;
-
-  const ticker = isRed ? `<div class="ark-red-ticker"><span class="ark-red-tag">红季警示</span><div class="ark-red-vp"><span class="ark-red-track">${RED_MSG}　　　${RED_MSG}</span></div></div>` : '';
-  const modeBar = `<div class="ark-sec"><span>ANCHOR_FEED // ${curMonth ? curMonth + '月' : '赤港市'} · 信息流</span><div style="display:flex;gap:8px;"><span style="cursor:pointer;color:${state.feedMode === 'active' ? 'var(--ark-sys, var(--ark-acc))' : 'var(--ark-dim)'};" data-fmode="active">近期活跃</span><span style="cursor:pointer;color:${state.feedMode === 'archive' ? 'var(--ark-sys, var(--ark-acc))' : 'var(--ark-dim)'};" data-fmode="archive">归档(${meta.archive.length})</span></div></div>`;
-  const chips = `<div class="ark-chips"><button class="ark-chip${state.feedChannel === 'all' ? ' active' : ''}" data-fch="all">全部</button>${CHANNELS.map(c => `<button class="ark-chip${state.feedChannel === c ? ' active' : ''}" data-fch="${esc(c)}">${esc(c)}</button>`).join('')}</div>`;
-
-  let list = [];
-  if (state.feedMode === 'archive') {
-    list = meta.archive.filter(it => state.feedChannel === 'all' || it['渠道'] === state.feedChannel);
-  } else {
-    const dynAll = (stat?.['资讯'] || []).filter(x => x?.['标题']);
-    const existKeys = new Set([...dynAll.map(itemKey), ...meta.archive.map(itemKey)]);
-    const dyn = dynAll.slice().reverse()
-      .filter(it => state.feedChannel === 'all' || it['渠道'] === state.feedChannel)
-      .map(it => ({ ...it, isStatic: false, 时间: meta.times[itemKey(it)] || curTime }));
-    const st = state.staticFeed.filter(it => !existKeys.has(itemKey(it)) && matchMonth(it['月份'], curMonth) && (state.feedChannel === 'all' || it['渠道'] === state.feedChannel))
-      .map(it => ({ ...it, _s: curDist && it['区块'].includes(curDist) ? 3 : (it['区块'] === '全城' ? 2 : 1) }))
-      .sort((a, b) => b._s - a._s);
-    const maxSt = state.feedChannel === 'all' ? Math.max(3, Math.min(6, Math.round(dyn.length * 0.55) + 2)) : st.length;
-    list = dyn.concat(st.slice(0, maxSt));
-  }
-  state._feedView = list;
-
-  const cards = list.length ? list.map((it, idx) => {
-    const k = itemKey(it), p = pinSet.has(k), chCls = CH_CLASS[it['渠道']] || 'ch-forum';
-    const act = state.feedMode === 'archive'
-      ? `<button class="ark-lock-btn" data-restore="${idx}">恢复并锁定</button>`
-      : `<button class="ark-lock-btn${p ? ' on' : ''}" data-pinidx="${idx}">${p ? SVG_LOCK + '<span>LOCKED</span>' : SVG_UNLOCK + '<span>LOCK</span>'}</button>`;
-    const subMeta = it.isStatic ? `${it['区块']} · 常驻` : (it['时间'] || '');
-    return `<div class="ark-feed${p ? ' pinned' : ''}"><div class="ark-feed-head"><div><span class="ch-tag ${chCls}">${esc(it['渠道'])}</span><span style="color:var(--ark-dim);margin-left:6px;">${esc(subMeta)}</span></div><div>${act}</div></div><div style="color:var(--ark-hi);font-weight:bold;font-size:.9em;margin-bottom:4px;">${esc(it['标题'])}</div><div style="font-size:.82em;line-height:1.55;color:var(--ark-txt);">${esc(it['内容'])}</div></div>`;
-  }).join('') : `<div class="ark-empty">${state.feedMode === 'archive' ? `暂无归档（动态资讯超 ${FEED_MAX} 条后，最早未锁定条目自动移入此处）。` : '当前频道暂无资讯。'}</div>`;
-  return ticker + modeBar + chips + cards;
-}
-
-function renderThemeGroups(activeIdx, attr) {
-  return [{ key: 'mono', label: '单重点色' }, { key: 'multi', label: '多色' }, { key: 'light', label: '浅色' }].map(g => {
-    const items = THEMES.map((t, i) => ({ t, i })).filter(x => getThemeGroup(x.t.vars) === g.key);
-    if (!items.length) return '';
-    return `<div class="ark-theme-cat">${g.label}</div><div class="ark-theme-grid">` +
-      items.map(x => `<button class="ark-sw${activeIdx === x.i ? ' active' : ''}" ${attr}="${x.i}"><span class="ark-dot" style="background:${x.t.vars['--ark-acc']};border:1px solid ${x.t.vars['--ark-brd']};"></span><span>${esc(x.t.name)}</span></button>`).join('') + '</div>';
-  }).join('');
-}
-
-function renderSettings(cfg) {
-  const diag = state.diagnostics.length
-    ? state.diagnostics.map(d => `<div class="ark-diag${d.level === 'warn' ? ' warn' : ''}"><div style="font-weight:bold;color:${d.level === 'error' ? '#ff6b6b' : '#fbbf24'};">${d.level === 'error' ? '❌ ' : '⚠️ '}${esc(d.title)}</div><div style="color:var(--ark-dim);font-size:.88em;margin-top:2px;">路径：${esc(d.path)}</div><div style="margin-top:3px;">${esc(d.reason)}</div><div class="ark-diag-fix"><strong>修正建议：</strong>${esc(d.fix)}</div></div>`).join('') + '<div style="margin-bottom:14px;"><button class="ark-btn" id="arkCopyFix">[ 一键复制纠错提示词 ]</button></div>'
-    : '<div style="border:1px solid var(--ark-brd);padding:8px 10px;margin-bottom:14px;font-size:.8em;color:var(--ark-dim);">MVU STATUS: NORMAL // 最近一轮变量解析正常。</div>';
-  const pctT = Math.round(((cfg.termFontSize - 12) / 6) * 100);
-  const pctB = Math.round(((cfg.barFontSize - 0.85) / 0.8) * 100);
-  return `<div class="ark-sec"><span>MVU DIAGNOSTICS // 变量诊断</span></div>${diag}
-    <div class="ark-sec"><span>DISPLAY // 窗口与导航</span></div>
-    <div style="margin-bottom:8px;" class="ark-seg"><button id="arkVC" class="${cfg.viewMode === 'center' ? 'active' : ''}">居中模态</button><button id="arkVF" class="${cfg.viewMode === 'float' ? 'active' : ''}">自由浮窗</button><button id="arkVFull" class="${cfg.viewMode === 'full' ? 'active' : ''}">全屏面板</button></div>
-    <div style="margin-bottom:14px;" class="ark-seg"><button id="arkM5" class="${cfg.navMode !== 4 ? 'active' : ''}">底部 5 栏</button><button id="arkM4" class="${cfg.navMode === 4 ? 'active' : ''}">底部 4 栏 + 呼吸灯</button></div>
-    <div class="ark-sec"><span>IDENTITY // 干员警号</span></div>
-    <div style="display:flex;gap:6px;margin-bottom:14px;"><input type="text" class="ark-in" id="arkBadgeIn" value="${esc(cfg.badgeId)}" /><button class="ark-btn" id="arkRandBadge" style="flex-shrink:0;">随机</button></div>
-    <div class="ark-sec"><span>TYPOGRAPHY // 独立字号</span></div>
-    <div style="margin-bottom:10px;font-size:.84em;"><div style="display:flex;justify-content:space-between;color:var(--ark-dim);"><span>终端字号</span><span id="arkTfv" style="color:var(--ark-acc);">${cfg.termFontSize}px</span></div><input type="range" class="ark-range" id="arkTfs" style="--pct:${pctT}%;" min="12" max="18" step="1" value="${cfg.termFontSize}" /></div>
-    <div style="margin-bottom:14px;font-size:.84em;"><div style="display:flex;justify-content:space-between;color:var(--ark-dim);"><span>状态栏字号</span><span id="arkBfv" style="color:var(--ark-acc);">${Number(cfg.barFontSize).toFixed(2)}em</span></div><input type="range" class="ark-range" id="arkBfs" style="--pct:${pctB}%;" min="0.85" max="1.65" step="0.05" value="${cfg.barFontSize}" /></div>
-    <div class="ark-sec"><span>THEME // 配色方案 (${THEMES.length})</span><label class="ark-switch-lbl"><input type="checkbox" class="ark-switch" id="arkSyncChk" ${cfg.syncTheme ? 'checked' : ''} /><span>同步状态栏</span></label></div>
-    <div style="margin-bottom:12px;">${renderThemeGroups(cfg.termThemeIdx, 'data-tidx')}</div>
-    ${cfg.syncTheme ? '' : `<div class="ark-sec"><span>STATUS BAR // 状态栏独立配色</span></div><div>${renderThemeGroups(cfg.barThemeIdx, 'data-bidx')}</div>`}`;
-}
-
-function renderAll() {
-  if (!state.isOpen) return;
-  const cfg = loadCfg(), { stat } = getLatestStatData(), hdr = getLatestHeaderInfo();
-  const body = doc.getElementById('arkTermBody');
-  if (!body) return;
-  renderNav(); updateAlerts();
-  if (state.tab === 'home') body.innerHTML = renderHome(stat, hdr, cfg);
-  else if (state.tab === 'missions') body.innerHTML = renderMissions(stat);
-  else if (state.tab === 'squad') body.innerHTML = renderSquad(stat, hdr);
-  else if (state.tab === 'world') body.innerHTML = renderWorld(stat);
-  else body.innerHTML = renderSettings(cfg);
-
-  body.querySelectorAll('[data-jump]').forEach(el => el.addEventListener('click', () => { state.tab = el.dataset.jump; renderAll(); }));
-  doc.getElementById('arkReloadWb')?.addEventListener('click', async () => { await ensureWB(true); rollPings(); renderAll(); popToast('info', '已重新扫描世界书档案'); });
-  body.querySelectorAll('[data-fmode]').forEach(b => b.addEventListener('click', () => { state.feedMode = b.dataset.fmode; renderAll(); }));
-  body.querySelectorAll('[data-fch]').forEach(b => b.addEventListener('click', () => { state.feedChannel = b.dataset.fch; renderAll(); }));
-  body.querySelectorAll('[data-pinidx]').forEach(b => b.addEventListener('click', () => {
-    const it = state._feedView[parseInt(b.dataset.pinidx, 10)];
-    if (it) { toggleFeedPin(it); renderAll(); }
-  }));
-  body.querySelectorAll('[data-restore]').forEach(b => b.addEventListener('click', () => {
-    const item = state._feedView[parseInt(b.dataset.restore, 10)], cur = getLatestStatData();
-    if (!item || !cur.stat || cur.msgId === null || typeof replaceVariables !== 'function') return;
-    const meta = readChatMeta(), k = itemKey(item);
-    if (!meta.pins.includes(k)) meta.pins.push(k);
-    meta.archive = meta.archive.filter(x => itemKey(x) !== k);
-    writeChatMeta(meta);
-    const list = (cur.stat['资讯'] || []).slice();
-    list.push({ 渠道: item['渠道'], 标题: item['标题'], 内容: item['内容'] });
-    replaceVariables({ ...cur.fullVars, stat_data: { ...cur.stat, 资讯: list } }, { type: 'message', message_id: cur.msgId });
-    popToast('success', '已恢复并锁定，AI 将重新记住该资讯');
-    state.feedMode = 'active'; renderAll();
-  }));
-
-  doc.getElementById('arkVC')?.addEventListener('click', () => { cfg.viewMode = 'center'; saveCfg(cfg); applyViewMode('center'); renderAll(); });
-  doc.getElementById('arkVF')?.addEventListener('click', () => { cfg.viewMode = 'float'; saveCfg(cfg); applyViewMode('float'); renderAll(); });
-  doc.getElementById('arkVFull')?.addEventListener('click', () => { cfg.viewMode = 'full'; saveCfg(cfg); applyViewMode('full'); renderAll(); });
-  doc.getElementById('arkM5')?.addEventListener('click', () => { cfg.navMode = 5; saveCfg(cfg); renderAll(); });
-  doc.getElementById('arkM4')?.addEventListener('click', () => { cfg.navMode = 4; saveCfg(cfg); renderAll(); });
-  doc.getElementById('arkBadgeIn')?.addEventListener('input', e => { cfg.badgeId = e.target.value.trim().toUpperCase() || 'PSB-87-0000'; saveCfg(cfg); });
-  doc.getElementById('arkRandBadge')?.addEventListener('click', () => { cfg.badgeId = `PSB-${Math.floor(Math.random() * 10) + 78}-${Math.floor(Math.random() * 9000) + 1000}`; saveCfg(cfg); renderAll(); });
-  doc.getElementById('arkTfs')?.addEventListener('input', e => {
-    cfg.termFontSize = parseInt(e.target.value, 10);
-    e.target.style.setProperty('--pct', Math.round(((cfg.termFontSize - 12) / 6) * 100) + '%');
-    doc.getElementById('arkTfv').textContent = cfg.termFontSize + 'px';
-    saveCfg(cfg); applyThemeAndFont();
-  });
-  doc.getElementById('arkBfs')?.addEventListener('input', e => {
-    cfg.barFontSize = parseFloat(e.target.value);
-    e.target.style.setProperty('--pct', Math.round(((cfg.barFontSize - 0.85) / 0.8) * 100) + '%');
-    doc.getElementById('arkBfv').textContent = cfg.barFontSize.toFixed(2) + 'em';
-    saveCfg(cfg);
-  });
-  doc.getElementById('arkSyncChk')?.addEventListener('change', e => { cfg.syncTheme = e.target.checked; if (cfg.syncTheme) cfg.barThemeIdx = cfg.termThemeIdx; saveCfg(cfg); renderAll(); });
-  body.querySelectorAll('[data-tidx]').forEach(sw => sw.addEventListener('click', () => { cfg.termThemeIdx = parseInt(sw.dataset.tidx, 10); if (cfg.syncTheme) cfg.barThemeIdx = cfg.termThemeIdx; saveCfg(cfg); applyThemeAndFont(); renderAll(); }));
-  body.querySelectorAll('[data-bidx]').forEach(sw => sw.addEventListener('click', () => { cfg.barThemeIdx = parseInt(sw.dataset.bidx, 10); saveCfg(cfg); renderAll(); }));
-  doc.getElementById('arkCopyFix')?.addEventListener('click', e => {
-    const hints = [...new Set(state.diagnostics.map(d => d.promptHint))];
-    const txt = '请按规则修正上一轮变量输出：\n' + hints.map((h, i) => `${i + 1}. ${h}`).join('\n');
-    const clip = topWin.navigator?.clipboard || navigator?.clipboard;
-    if (clip?.writeText) clip.writeText(txt).catch(() => {});
-    else { const ta = doc.createElement('textarea'); ta.value = txt; doc.body.appendChild(ta); ta.select(); try { doc.execCommand('copy'); } catch {} ta.remove(); }
-    e.target.textContent = '[ 已复制纠错提示词 ✓ ]';
-    setTimeout(() => { if (e.target) e.target.textContent = '[ 一键复制纠错提示词 ]'; }, 1800);
-  });
-}
-
-function mount() {
-  if (!doc || !doc.body) return;
-  ['ark-term-style', 'ark-term-fab', 'ark-term-mask', 'ark-term-backdrop'].forEach(id => doc.getElementById(id)?.remove());
-  doc.querySelectorAll('body > .ark-fab').forEach(el => el.remove());
-
-  const styleEl = doc.createElement('style');
-  styleEl.id = 'ark-term-style';
-  styleEl.textContent = TERMINAL_CSS + '\n' + FIX_CSS;
-  doc.head.appendChild(styleEl);
-
-  const fab = doc.createElement('div');
-  fab.id = 'ark-term-fab';
-  fab.className = 'ark-fab';
-  fab.setAttribute('role', 'button');
-  fab.setAttribute('tabindex', '0');
-  fab.innerHTML = '<span class="ark-fab-dot" id="arkFabDot"></span><span class="ark-fab-m">PSB</span><span class="ark-fab-s">TERM</span>';
-  doc.body.appendChild(fab);
-
-  const mask = doc.createElement('div');
-  mask.id = 'ark-term-mask';
-  mask.innerHTML = '<div id="ark-term-shell"><div class="ark-scan"></div><div id="ark-boot-overlay"></div><div class="ark-top" id="arkDragBar"><div class="ark-top-title">Ark Harbor Public Safety Bureau</div><div class="ark-top-acts"><button class="ark-ibtn" id="arkTopSysBtn" style="display:none;"><span class="ark-led-orb ok" id="arkTopLed"></span><span>SYS</span></button><button class="ark-ibtn" id="arkCloseBtn">[×]</button></div></div><div class="ark-body" id="arkTermBody"></div><div class="ark-nav" id="arkTermNav"></div><div id="ark-resize-grip"></div></div>';
-  // 遮罩挂到 html 根节点，而不是 body：避免 body 的高度、transform 或滚动状态
-  // 改变 position:fixed 的定位参照，导致居中面板只落在屏幕的一部分。
-  doc.documentElement.appendChild(mask);
-
-  // 按当前可视视口同步遮罩的位置和尺寸。
-  function syncViewport() {
-    const { vw, vh, left, top } = getViewport();
-    mask.style.setProperty('position', 'fixed', 'important');
-    mask.style.setProperty('top', top + 'px', 'important');
-    mask.style.setProperty('left', left + 'px', 'important');
-    mask.style.setProperty('right', 'auto', 'important');
-    mask.style.setProperty('bottom', 'auto', 'important');
-    mask.style.setProperty('inset', 'auto', 'important');
-    mask.style.setProperty('width', vw + 'px', 'important');
-    mask.style.setProperty('height', vh + 'px', 'important');
-    mask.style.setProperty('max-width', 'none', 'important');
-    mask.style.setProperty('max-height', 'none', 'important');
-    mask.style.setProperty('box-sizing', 'border-box', 'important');
-  }
-  state._syncViewport = syncViewport;
-  syncViewport();
-
-  const handleViewportChange = () => {
-    syncViewport();
-    place();
-    if (loadCfg().viewMode === 'float') {
-      const { vw, vh } = getViewport();
-      const maxW = Math.max(1, vw - 16), maxH = Math.max(1, vh - 16);
-      const minW = Math.min(vw * 0.3, maxW), minH = Math.min(vh * 0.3, maxH);
-      const rc = sh.getBoundingClientRect();
-      const w = clamp(rc.width, minW, maxW), h = clamp(rc.height, minH, maxH);
-      sh.style.setProperty('min-width', minW + 'px', 'important');
-      sh.style.setProperty('min-height', minH + 'px', 'important');
-      sh.style.setProperty('max-width', maxW + 'px', 'important');
-      sh.style.setProperty('max-height', maxH + 'px', 'important');
-      sh.style.setProperty('width', w + 'px', 'important');
-      sh.style.setProperty('height', h + 'px', 'important');
-      sh.style.left = clamp(sh.offsetLeft, 0, Math.max(0, vw - w)) + 'px';
-      sh.style.top = clamp(sh.offsetTop, 0, Math.max(0, vh - h)) + 'px';
-    }
-  };
-
-  mask.addEventListener('click', e => { if (e.target === mask) closeTerminal(); });
-  doc.getElementById('ark-boot-overlay')?.addEventListener('click', skipBoot);
-  doc.getElementById('arkCloseBtn')?.addEventListener('click', closeTerminal);
-  doc.getElementById('arkTopSysBtn')?.addEventListener('click', () => { state.tab = 'settings'; renderAll(); });
-
-  const sh = doc.getElementById('ark-term-shell'), dBar = doc.getElementById('arkDragBar'), grip = doc.getElementById('ark-resize-grip');
-  let wd = null, wr = null;
-  const floatCornerThreshold = 54;
-  dBar?.addEventListener('pointerdown', e => {
-    if (loadCfg().viewMode !== 'float' || e.target.closest('button')) return;
-    const rc = sh.getBoundingClientRect();
-    wd = { pointerId: e.pointerId, sx: e.clientX, sy: e.clientY, l: rc.left, t: rc.top, moved: false };
-    try { dBar.setPointerCapture(e.pointerId); } catch {}
-  });
-  dBar?.addEventListener('pointermove', e => {
-    if (!wd || wd.pointerId !== e.pointerId) return;
-    const dx = e.clientX - wd.sx, dy = e.clientY - wd.sy;
-    if (Math.hypot(dx, dy) > 3) wd.moved = true;
-    const { vw, vh } = getViewport();
-    const rc = sh.getBoundingClientRect();
-    sh.style.left = clamp(wd.l + dx, 0, Math.max(0, vw - rc.width)) + 'px';
-    sh.style.top = clamp(wd.t + dy, 0, Math.max(0, vh - rc.height)) + 'px';
-  });
-  const finishFloatDrag = e => {
-    if (!wd || wd.pointerId !== e.pointerId) return;
-    const drag = wd;
-    wd = null;
-    try { dBar.releasePointerCapture(e.pointerId); } catch {}
-    if (!drag.moved || e.type !== 'pointerup' || loadCfg().viewMode !== 'float') return;
-
-    const vp = getViewport();
-    const rc = sh.getBoundingClientRect();
-    const leftGap = rc.left - vp.left;
-    const rightGap = vp.left + vp.vw - rc.right;
-    const topGap = rc.top - vp.top;
-    const bottomGap = vp.top + vp.vh - rc.bottom;
-    const nearLeft = leftGap <= floatCornerThreshold;
-    const nearRight = rightGap <= floatCornerThreshold;
-    const nearTop = topGap <= floatCornerThreshold;
-    const nearBottom = bottomGap <= floatCornerThreshold;
-
-    let corner = null;
-    if (nearTop && nearLeft) corner = 'top-left';
-    else if (nearTop && nearRight) corner = 'top-right';
-    else if (nearBottom && nearLeft) corner = 'bottom-left';
-    else if (nearBottom && nearRight) corner = 'bottom-right';
-    if (!corner) return;
-
-    const { maxW, maxH } = getBounds();
-    const x = corner.endsWith('left') ? 0 : maxW;
-    const y = corner.startsWith('top') ? 16 : Math.max(16, maxH - 16);
-    applyBallPos(x, y, true);
-    savePos({ x: curLeft / Math.max(maxW, 1), y: curTop / Math.max(maxH, 1) });
-    closeTerminal();
-    fab.setAttribute('data-tucked', '1');
-  };
-  dBar?.addEventListener('pointerup', finishFloatDrag);
-  dBar?.addEventListener('pointercancel', e => { if (wd?.pointerId === e.pointerId) wd = null; });
-  grip?.addEventListener('pointerdown', e => {
-    if (loadCfg().viewMode !== 'float') return;
-    const rc = sh.getBoundingClientRect(); wr = { sx: e.clientX, sy: e.clientY, w: rc.width, h: rc.height };
-    try { grip.setPointerCapture(e.pointerId); } catch {}
-    e.stopPropagation();
-  });
-  grip?.addEventListener('pointermove', e => {
-    if (!wr) return;
-    const { vw, vh } = getViewport();
-    const maxW = Math.max(1, vw - 16), maxH = Math.max(1, vh - 16);
-    const minW = Math.min(vw * 0.3, maxW), minH = Math.min(vh * 0.3, maxH);
-    const left = sh.offsetLeft, top = sh.offsetTop;
-    const availableW = Math.max(1, Math.min(maxW, vw - left - 8));
-    const availableH = Math.max(1, Math.min(maxH, vh - top - 8));
-    sh.style.setProperty('min-width', minW + 'px', 'important');
-    sh.style.setProperty('min-height', minH + 'px', 'important');
-    sh.style.setProperty('max-width', maxW + 'px', 'important');
-    sh.style.setProperty('max-height', maxH + 'px', 'important');
-    sh.style.setProperty('width', clamp(wr.w + e.clientX - wr.sx, minW, availableW) + 'px', 'important');
-    sh.style.setProperty('height', clamp(wr.h + e.clientY - wr.sy, minH, availableH) + 'px', 'important');
-  });
-  grip?.addEventListener('pointerup', () => wr = null); grip?.addEventListener('pointercancel', () => wr = null);
-
-  // 悬浮球：拖到边上松手立刻收成半圆；平时唤醒后 15 秒无操作自动收成半圆
-  let curLeft = 0, curTop = 220, tuckTimer = null;
-  function getBounds() {
-    const { vw, vh } = getViewport();
-    return { maxW: Math.max(vw - W, 0), maxH: Math.max(vh - H, 60) };
-  }
-  function cancelTuck() {
-    clearTimeout(tuckTimer); tuckTimer = null;
-    fab.setAttribute('data-tucked', '0');
-  }
-  function scheduleTuck(ms = 10000) {
-    cancelTuck();
-    const edge = fab.getAttribute('data-edge');
-    if (state.isOpen || (edge !== 'left' && edge !== 'right')) return;
-    if (ms <= 200) {
-      fab.setAttribute('data-tucked', '1');
-      return;
-    }
-    tuckTimer = setTimeout(() => {
-      const curEdge = fab.getAttribute('data-edge');
-      if (!state.isOpen && (curEdge === 'left' || curEdge === 'right')) {
-        fab.setAttribute('data-tucked', '1');
-      }
-    }, ms);
-  }
-  state._cancelTuck = cancelTuck;
-  state._scheduleTuck = scheduleTuck;
-
-  function applyBallPos(nx, ny, snap) {
-    const { maxW, maxH } = getBounds();
-    curLeft = clamp(nx, 0, maxW);
-    curTop = clamp(ny, 16, Math.max(maxH - 16, 16));
-    if (snap) {
-      if (curLeft <= EDGE) { curLeft = 0; fab.setAttribute('data-edge', 'left'); }
-      else if (curLeft >= maxW - EDGE) { curLeft = maxW; fab.setAttribute('data-edge', 'right'); }
-      else { fab.setAttribute('data-edge', 'none'); }
-    }
-    fab.style.setProperty('left', curLeft + 'px', 'important');
-    fab.style.setProperty('top', curTop + 'px', 'important');
-  }
-
-  function place() {
-    syncViewport();
-    const pos = readPos(), { maxW, maxH } = getBounds();
-    applyBallPos(pos.x * maxW, pos.y * maxH, true);
-    scheduleTuck(10000);
-  }
-
-  let start = null, dragged = false, thresh = 6, justOpened = 0;
-  fab.addEventListener('pointerdown', e => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    state._openFromTucked = fab.getAttribute('data-tucked') === '1';
-    cancelTuck();
-    thresh = e.pointerType === 'mouse' ? 3 : 5;
-    start = { x: e.clientX, y: e.clientY, l: curLeft, t: curTop };
-    dragged = false;
-    try { fab.setPointerCapture(e.pointerId); } catch {}
-  });
-  fab.addEventListener('pointermove', e => {
-    if (!start) return;
-    const dx = e.clientX - start.x, dy = e.clientY - start.y;
-    if (!dragged && Math.hypot(dx, dy) < thresh) return;
-    dragged = true;
-    fab.classList.add('ark-drag');
-    fab.setAttribute('data-edge', 'none');
-    applyBallPos(start.l + dx, start.t + dy, false);
-  });
-  function endDrag(e) {
-    if (!start) return;
-    start = null;
-    fab.classList.remove('ark-drag');
-    try { fab.releasePointerCapture(e.pointerId); } catch {}
-    if (!dragged) {
-      if (e.type === 'pointerup' && e.pointerType !== 'mouse') {
-        justOpened = Date.now(); openTerminal();
-      } else {
-        scheduleTuck(10000);
-      }
-      return;
-    }
-    applyBallPos(curLeft, curTop, true);
-    const { maxW, maxH } = getBounds();
-    savePos({ x: curLeft / Math.max(maxW, 1), y: curTop / Math.max(maxH, 1) });
-    // 手动拖到侧边松手 → 立刻收成半透明半圆！
-    scheduleTuck(80);
-  }
-  fab.addEventListener('pointerup', endDrag);
-  fab.addEventListener('pointercancel', endDrag);
-  fab.addEventListener('click', () => {
-    if (dragged) { dragged = false; return; }
-    if (Date.now() - justOpened < 800) return;
-    openTerminal();
-  });
-
-  const pingTimer = setInterval(() => {
-    if (!state.isOpen || state.isUT) return;
-    state.netPing = Math.max(4, state.netPing + Math.floor(Math.random() * 9) - 4);
-    doc.querySelectorAll('.ark-live-ping').forEach(el => { el.textContent = `PING: ${state.netPing}ms`; });
-  }, 3500);
-
-  place(); applyThemeAndFont(); updateAlerts(); ensureWB(false);
-  topWin.addEventListener('resize', handleViewportChange);
-  topWin.visualViewport?.addEventListener('resize', handleViewportChange);
-  topWin.visualViewport?.addEventListener('scroll', syncViewport);
-  window.addEventListener('pagehide', () => {
-    cancelTuck();
-    clearInterval(pingTimer);
-    topWin.removeEventListener('resize', handleViewportChange);
-    topWin.visualViewport?.removeEventListener('resize', handleViewportChange);
-    topWin.visualViewport?.removeEventListener('scroll', syncViewport);
-    ['ark-term-style', 'ark-term-fab', 'ark-term-mask'].forEach(id => doc.getElementById(id)?.remove());
-  });
-}
-
-if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', mount);
-else mount();
-
-if (typeof eventOn === 'function') {
-  eventOn('mag_command_parsed', (v, c, msg) => {
-    state.diagnostics = auditMessage(msg);
-    updateAlerts();
-    const errs = state.diagnostics.filter(d => d.level === 'error').length;
-    const warns = state.diagnostics.filter(d => d.level === 'warn').length;
-    if (errs) popToast('error', `❌ 发现 ${errs} 处结构错误，点开悬浮球直接查看建议`);
-    else if (warns) popToast('warning', `⚠️ 发现 ${warns} 处不规范，点开悬浮球查看详情`);
-    if (state.isOpen) renderAll();
-  });
-  eventOn('mag_variable_update_ended', () => { syncAndTrimFeed(); if (state.isOpen) renderAll(); });
-  eventOn('mag_variable_initialized', () => { syncAndTrimFeed(); if (state.isOpen) renderAll(); });
-  eventOn('ark_config_changed', () => { applyThemeAndFont(); if (state.isOpen) renderAll(); });
-  if (typeof tavern_events !== 'undefined') {
-    ['CHAT_CHANGED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED', 'MESSAGE_EDITED'].forEach(ev => {
-      if (tavern_events[ev]) eventOn(tavern_events[ev], () => { if (ev === 'CHAT_CHANGED') { state.diagnostics = []; state.wbLoaded = false; } updateAlerts(); if (state.isOpen) renderAll(); });
-    });
-  }
-}
+.ark-nav { position:relative; z-index:3; display:flex; border-top:1px solid var(--ark-brd); background:var(--ark-bg); }
+.ark-nbtn { all:unset; box-sizing:border-box; flex:1; border-top:2px solid transparent !important; color:var(--ark-dim) !important; padding:8px 2px 7px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:2px; position:relative; }
+.ark-nbtn .en { font-size:.6em; letter-spacing:.6px; opacity:.75; }
+.ark-nbtn .zh { font-size:.84em; font-weight:bold; }
+.ark-nbtn.active { color:var(--ark-sys, var(--ark-acc)) !important; border-top-color:var(--ark-sys, var(--ark-acc)) !important; background:var(--ark-anc-bg) !important; }
+.ark-nbtn.center { border-left:1px solid var(--ark-brd) !important; border-right:1px solid var(--ark-brd) !important; }
+.ark-nav-dot { position:absolute; top:6px; right:18%; width:7px; height:7px; background:#ff3b30; }
+.ark-empty { text-align:center; padding:18px 10px; color:var(--ark-dim); border:1px dashed var(--ark-brd); background:var(--ark-tint); font-size:.84em; }
+`;
