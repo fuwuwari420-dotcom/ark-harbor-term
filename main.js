@@ -6,7 +6,7 @@ import {
   syncAndTrimFeed, toggleFeedPin, loadWorldbookData, matchMonth, extractDistrict, auditMessage
 } from './core.js';
 
-const TERM_VER = 'v1.1';
+const TERM_VER = 'v1.0';
 const $p = pWin.$ || window.$;
 const doc = pWin.document;
 const POS_KEY = 'ark_fab_pos_v1';
@@ -227,7 +227,6 @@ function renderSquad(stat, hdr) {
   on.forEach(m => { if (!state.pings[m.name]) state.pings[m.name] = randPing(m.name === 'Mira'); });
 
   // [预留扩展口：队友私信/通讯模块]
-  // 后续可在此给 .ark-unit 挂点击事件或通讯按钮，呼出队友私信面板，当前界面保持零入口。
   const row = (m, isOff) => `<div class="ark-unit${isOff ? ' off' : ''}" data-unit="${esc(m.name)}"><div class="ark-unit-top"><div><span style="color:var(--ark-hi);font-weight:bold;font-size:.96em;">${esc(m.name)}</span><span class="ark-unit-badge">${esc(m.badge || '外部关联')}</span></div><span class="ark-unit-ping">${isOff ? 'SIGNAL: --' : 'PING: ' + state.pings[m.name] + 'ms'}</span></div><div style="font-size:.78em;color:var(--ark-txt);margin-top:4px;">${esc(m.role)}</div></div>`;
 
   return `${renderAnchorBox(hdr.ctx, present, false)}<div class="ark-sec"><span>PRESENT // 当前在场 (${on.length})</span><span style="cursor:pointer;font-size:.9em;color:var(--ark-dim);" id="arkReloadWb">[刷新档案]</span></div>${on.length ? on.map(m => row(m, false)).join('') : '<div class="ark-empty">当前独自行动，无在场队友。</div>'}<div class="ark-divider">OFF-SCENE // 未在场档案成员 (${off.length})</div>${off.length ? off.map(m => row(m, true)).join('') : '<div style="font-size:.8em;color:var(--ark-dim);text-align:center;padding:8px 0;">全员均在现场。</div>'}`;
@@ -467,4 +466,39 @@ function mount() {
     savePos({ x: clamp(r.left / Math.max(pWin.innerWidth - W, 1), 0, 1), y: clamp(r.top / Math.max(pWin.innerHeight - H, 1), 0, 1) });
     scheduleTuck();
   }
-  el.addEventListener('pointerup', endDrag); el.addEventListener('pointercancel
+  el.addEventListener('pointerup', endDrag);
+  el.addEventListener('pointercancel', endDrag);
+  el.addEventListener('click', () => { if (dragged) { dragged = false; return; } if (Date.now() - justOpened < 800) return; openTerminal(); });
+
+  const pingTimer = setInterval(() => {
+    if (!state.isOpen || state.isUT) return;
+    state.netPing = Math.max(4, state.netPing + Math.floor(Math.random() * 9) - 4);
+    doc.querySelectorAll('.ark-live-ping').forEach(el => { el.textContent = `PING: ${state.netPing}ms`; });
+  }, 3500);
+
+  place(); applyThemeAndFont(); updateAlerts(); ensureWB(false);
+  pWin.addEventListener('resize', place);
+  window.addEventListener('pagehide', () => { cancelTuck(); clearInterval(pingTimer); pWin.removeEventListener('resize', place); $p('#ark-term-style, .ark-fab, #ark-term-mask', doc).remove(); });
+}
+
+$p(mount);
+
+if (typeof eventOn === 'function') {
+  eventOn('mag_command_parsed', (v, c, msg) => {
+    state.diagnostics = auditMessage(msg);
+    updateAlerts();
+    const errs = state.diagnostics.filter(d => d.level === 'error').length;
+    const warns = state.diagnostics.filter(d => d.level === 'warn').length;
+    if (errs) popToast('error', `❌ 发现 ${errs} 处结构错误，点开悬浮球直接查看建议`);
+    else if (warns) popToast('warning', `⚠️ 发现 ${warns} 处不规范，点开悬浮球查看详情`);
+    if (state.isOpen) renderAll();
+  });
+  eventOn('mag_variable_update_ended', () => { syncAndTrimFeed(); if (state.isOpen) renderAll(); });
+  eventOn('mag_variable_initialized', () => { syncAndTrimFeed(); if (state.isOpen) renderAll(); });
+  eventOn('ark_config_changed', () => { applyThemeAndFont(); if (state.isOpen) renderAll(); });
+  if (typeof tavern_events !== 'undefined') {
+    ['CHAT_CHANGED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED', 'MESSAGE_EDITED'].forEach(ev => {
+      if (tavern_events[ev]) eventOn(tavern_events[ev], () => { if (ev === 'CHAT_CHANGED') { state.diagnostics = []; state.wbLoaded = false; } updateAlerts(); if (state.isOpen) renderAll(); });
+    });
+  }
+}
