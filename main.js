@@ -176,7 +176,7 @@ function applyThemeAndFont() {
   }
 }
 
-function applyViewMode(mode) {
+function applyViewMode(mode, anchorRect = null) {
   const mask = doc.getElementById('ark-term-mask'), sh = doc.getElementById('ark-term-shell');
   if (!mask || !sh) return;
   state._syncViewport?.();
@@ -186,7 +186,7 @@ function applyViewMode(mode) {
     mask.classList.add('float-mode');
     const { vw, vh } = getViewport();
     const maxW = Math.max(1, vw - 16), maxH = Math.max(1, vh - 16);
-    const minW = Math.min(vw * 0.3, maxW), minH = Math.min(vh * 0.3, maxH);
+    const minW = Math.min(vw * 0.45, maxW), minH = Math.min(vh * 0.45, maxH);
     const rect = sh.getBoundingClientRect();
     const hadSize = Number.parseFloat(sh.style.width) > 0 && Number.parseFloat(sh.style.height) > 0;
     const w = clamp(hadSize ? rect.width : Math.min(400, maxW), minW, maxW);
@@ -197,8 +197,19 @@ function applyViewMode(mode) {
     sh.style.setProperty('max-height', maxH + 'px', 'important');
     sh.style.setProperty('width', w + 'px', 'important');
     sh.style.setProperty('height', h + 'px', 'important');
-    sh.style.left = clamp(sh.offsetLeft || (vw - w - 16), 0, Math.max(0, vw - w)) + 'px';
-    sh.style.top = clamp(sh.offsetTop || 54, 0, Math.max(0, vh - h)) + 'px';
+    if (anchorRect) {
+      // 从收起球所在的角展开：左侧角落面板靠左，右侧角落面板靠右；上下同理。
+      const vp = getViewport();
+      const fromLeft = (anchorRect.left + anchorRect.width / 2) < (vp.left + vw / 2);
+      const fromTop = (anchorRect.top + anchorRect.height / 2) < (vp.top + vh / 2);
+      const left = fromLeft ? vp.left + 8 : vp.left + vw - w - 8;
+      const top = fromTop ? vp.top + 8 : vp.top + vh - h - 8;
+      sh.style.left = clamp(left, vp.left, vp.left + Math.max(0, vw - w)) + 'px';
+      sh.style.top = clamp(top, vp.top, vp.top + Math.max(0, vh - h)) + 'px';
+    } else {
+      sh.style.left = clamp(sh.offsetLeft || (vw - w - 16), 0, Math.max(0, vw - w)) + 'px';
+      sh.style.top = clamp(sh.offsetTop || 54, 0, Math.max(0, vh - h)) + 'px';
+    }
     return;
   }
 
@@ -273,7 +284,7 @@ async function openTerminal() {
   syncAndTrimFeed();
   if (state.diagnostics.length > 0) state.tab = 'settings';
   const cfg = loadCfg();
-  applyViewMode(cfg.viewMode);
+  applyViewMode(cfg.viewMode, animateFromBall ? openingBallRect : null);
   const mask = doc.getElementById('ark-term-mask');
   if (mask) {
     // 遮罩固定挂在 html 根节点，避免 body 的高度或 transform 影响 fixed 定位。
@@ -577,7 +588,7 @@ function mount() {
     if (loadCfg().viewMode === 'float') {
       const { vw, vh } = getViewport();
       const maxW = Math.max(1, vw - 16), maxH = Math.max(1, vh - 16);
-      const minW = Math.min(vw * 0.3, maxW), minH = Math.min(vh * 0.3, maxH);
+      const minW = Math.min(vw * 0.45, maxW), minH = Math.min(vh * 0.45, maxH);
       const rc = sh.getBoundingClientRect();
       const w = clamp(rc.width, minW, maxW), h = clamp(rc.height, minH, maxH);
       sh.style.setProperty('min-width', minW + 'px', 'important');
@@ -659,9 +670,9 @@ function mount() {
     if (!wr) return;
     const { vw, vh } = getViewport();
     const maxW = Math.max(1, vw - 16), maxH = Math.max(1, vh - 16);
-    const minW = Math.min(vw * 0.3, maxW), minH = Math.min(vh * 0.3, maxH);
+    const minW = Math.min(vw * 0.45, maxW), minH = Math.min(vh * 0.45, maxH);
     let left = sh.offsetLeft, top = sh.offsetTop;
-    // 确保窗口右侧/底部有足够空间容纳 30% 的最小尺寸。
+    // 确保窗口右侧/底部有足够空间容纳 45% 的最小尺寸。
     left = clamp(left, 0, Math.max(0, vw - minW - 8));
     top = clamp(top, 0, Math.max(0, vh - minH - 8));
     sh.style.left = left + 'px';
