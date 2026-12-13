@@ -104,16 +104,16 @@ const FIX_CSS = `
   border-radius:0 !important; box-sizing:border-box !important;
 }
 
-/* 四角收起：短促的信号切断感，轻微偏移并淡出，不做明显缩放。 */
+/* 四角收起：柔和的终端退场感，先向角落滑移并收紧，再自然淡出。 */
 #ark-term-shell.ark-corner-tucking {
-  transform:translate(var(--ark-tuck-x, 0), var(--ark-tuck-y, 0)) scale(.985) !important;
+  transform:translate(var(--ark-tuck-x, 0), var(--ark-tuck-y, 0)) scale(.94) !important;
   transform-origin:var(--ark-tuck-origin, right top) !important;
   opacity:0 !important;
-  filter:brightness(1.12) saturate(1.08) !important;
+  filter:brightness(1.16) saturate(1.14) blur(.8px) !important;
   transition:
-    transform .14s cubic-bezier(.2, .75, .3, 1),
-    opacity .12s ease-out,
-    filter .12s ease-out !important;
+    transform .28s cubic-bezier(.4, 0, .2, 1),
+    opacity .26s ease-in,
+    filter .24s ease-in !important;
   pointer-events:none !important;
 }
 
