@@ -691,7 +691,12 @@ function mount() {
   let wd = null, wr = null;
   dBar?.addEventListener('pointerdown', e => {
     if (loadCfg().viewMode !== 'float' || e.target.closest('button')) return;
-    wd = { pointerId: e.pointerId, sx: e.clientX, sy: e.clientY, l: sh.offsetLeft, t: sh.offsetTop, moved: false, previewing: false };
+    // 将缩放支点固定在手指按下的位置：预览进入/退出时，手指锚点不会跟着窗口边缘跳动。
+    const startRect = sh.getBoundingClientRect();
+    const anchorX = clamp(e.clientX - startRect.left, 0, sh.offsetWidth);
+    const anchorY = clamp(e.clientY - startRect.top, 0, sh.offsetHeight);
+    sh.style.setProperty('--ark-tuck-origin', `${anchorX}px ${anchorY}px`);
+    wd = { pointerId: e.pointerId, sx: e.clientX, sy: e.clientY, l: sh.offsetLeft, t: sh.offsetTop, moved: false, previewing: false, anchorX, anchorY };
     try { dBar.setPointerCapture(e.pointerId); } catch {}
   });
   dBar?.addEventListener('pointermove', e => {
@@ -719,10 +724,7 @@ function mount() {
     const nearBottom = bottomGap <= sensor;
     const atCorner = (nearTop || nearBottom) && (nearLeft || nearRight);
     if (atCorner && !wd.previewing) {
-      // 进入时只设一次缩放原点；预览期间不反复改 origin，避免细微跳位。
-      const originX = nearLeft ? 'left' : 'right';
-      const originY = nearTop ? 'top' : 'bottom';
-      sh.style.setProperty('--ark-tuck-origin', `${originX} ${originY}`);
+      // 缩放始终围绕 pointerdown 时的手指落点，不随进入哪个角落切换支点。
       sh.classList.add('ark-corner-preview');
       wd.previewing = true;
     } else if (!atCorner && wd.previewing) {
@@ -768,11 +770,7 @@ function mount() {
     saveFloatSize(layoutW, layoutH);
     saveFloatPos(layoutLeft, layoutTop);
     state._skipFloatSaveOnClose = true;
-    if (!drag.previewing) {
-      const originX = nearLeft ? 'left' : 'right';
-      const originY = nearTop ? 'top' : 'bottom';
-      sh.style.setProperty('--ark-tuck-origin', `${originX} ${originY}`);
-    }
+    // 收起动画沿用拖动开始时的手指锚点，避免松手时再次改变缩放支点。
     sh.style.setProperty('--ark-tuck-x', nearLeft ? '-7px' : '7px');
     sh.style.setProperty('--ark-tuck-y', nearTop ? '-5px' : '5px');
     sh.classList.add('ark-corner-tucking');
