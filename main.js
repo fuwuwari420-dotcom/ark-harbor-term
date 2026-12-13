@@ -104,12 +104,16 @@ const FIX_CSS = `
   border-radius:0 !important; box-sizing:border-box !important;
 }
 
-/* 四角收起：不做渐隐，面板从被拖到的角落向内快速收缩。 */
+/* 四角收起：短促的信号切断感，轻微偏移并淡出，不做明显缩放。 */
 #ark-term-shell.ark-corner-tucking {
-  transform:scale(.08) !important;
+  transform:translate(var(--ark-tuck-x, 0), var(--ark-tuck-y, 0)) scale(.985) !important;
   transform-origin:var(--ark-tuck-origin, right top) !important;
-  opacity:1 !important;
-  transition:transform .28s cubic-bezier(.55, 0, .85, .35) !important;
+  opacity:0 !important;
+  filter:brightness(1.12) saturate(1.08) !important;
+  transition:
+    transform .14s cubic-bezier(.2, .75, .3, 1),
+    opacity .12s ease-out,
+    filter .12s ease-out !important;
   pointer-events:none !important;
 }
 
@@ -382,15 +386,18 @@ async function openTerminal() {
 }
 function closeTerminal() {
   const cfg = loadCfg();
-  if (cfg.viewMode === 'float') {
+  // 四角收起动画会对面板执行 scale，动画结束时 getBoundingClientRect() 已经变成缩小后的尺寸。
+  // 角落收起前已经保存了真实尺寸和位置，因此这里跳过二次保存，避免把缩小尺寸覆盖进去。
+  if (cfg.viewMode === 'float' && !state._skipFloatSaveOnClose) {
     const shell = doc.getElementById('ark-term-shell');
     const rect = shell?.getBoundingClientRect();
-    if (rect?.width > 0 && rect?.height > 0) {
-      saveFloatSize(rect.width, rect.height);
+    if (shell && rect?.width > 0 && rect?.height > 0) {
+      saveFloatSize(shell.offsetWidth || rect.width, shell.offsetHeight || rect.height);
       const vp = getViewport();
       saveFloatPos(rect.left - vp.left, rect.top - vp.top);
     }
   }
+  state._skipFloatSaveOnClose = false;
   state.isOpen = false; skipBoot();
   doc.getElementById('ark-term-mask')?.classList.remove('open');
   state._scheduleTuck?.(10000);
@@ -710,11 +717,16 @@ function mount() {
     const atCorner = (nearTop || nearBottom) && (nearLeft || nearRight);
     if (!atCorner) return;
 
-    // 以被拖到的屏幕角落为收缩原点，像窗口被吸入角落一样收起。
+    // 在动画开始前保存面板的真实尺寸和位置；scale 动画会改变视觉边界，不能等收起后再读取。
+    // offsetWidth/Height 读取布局尺寸，不受动画 transform 影响。
+    saveFloatSize(sh.offsetWidth || rc.width, sh.offsetHeight || rc.height);
     saveFloatPos(rc.left - vp.left, rc.top - vp.top);
+    state._skipFloatSaveOnClose = true;
     const originX = nearLeft ? 'left' : 'right';
     const originY = nearTop ? 'top' : 'bottom';
     sh.style.setProperty('--ark-tuck-origin', `${originX} ${originY}`);
+    sh.style.setProperty('--ark-tuck-x', nearLeft ? '-7px' : '7px');
+    sh.style.setProperty('--ark-tuck-y', nearTop ? '-5px' : '5px');
     sh.classList.remove('ark-corner-tucking');
     void sh.offsetWidth;
     sh.classList.add('ark-corner-tucking');
@@ -763,7 +775,7 @@ function mount() {
   const finishFloatResize = () => {
     if (!wr) return;
     const rect = sh.getBoundingClientRect();
-    saveFloatSize(rect.width, rect.height);
+    saveFloatSize(sh.offsetWidth || rect.width, sh.offsetHeight || rect.height);
     wr = null;
   };
   grip?.addEventListener('pointerup', finishFloatResize);
