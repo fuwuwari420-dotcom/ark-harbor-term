@@ -104,11 +104,12 @@ const FIX_CSS = `
   border-radius:0 !important; box-sizing:border-box !important;
 }
 
-/* 拖到四角收起：短暂缩小并淡出，避免面板瞬间消失。 */
+/* 四角收起：不做渐隐，面板从被拖到的角落向内快速收缩。 */
 #ark-term-shell.ark-corner-tucking {
-  transform:scale(.94) !important;
-  opacity:0 !important;
-  transition:transform .22s ease-in, opacity .22s ease-in !important;
+  transform:scale(.08) !important;
+  transform-origin:var(--ark-tuck-origin, right top) !important;
+  opacity:1 !important;
+  transition:transform .28s cubic-bezier(.55, 0, .85, .35) !important;
   pointer-events:none !important;
 }
 
@@ -246,7 +247,7 @@ function applyViewMode(mode, anchorRect = null) {
       sh.style.left = clamp(left, vp.left, vp.left + Math.max(0, vw - w)) + 'px';
       sh.style.top = clamp(top, vp.top, vp.top + Math.max(0, vh - h)) + 'px';
     } else {
-      // 每次重新打开自由浮窗时，恢复上次关闭时的位置；首次使用才采用右上方默认位置。
+      // 恢复上次关闭时的位置；首次使用时才放在右上方。
       const savedPos = readFloatPos();
       const left = savedPos ? savedPos.left : Math.max(0, vw - w - 16);
       const top = savedPos ? savedPos.top : 54;
@@ -332,7 +333,7 @@ async function openTerminal() {
   syncAndTrimFeed();
   if (state.diagnostics.length > 0) state.tab = 'settings';
   const cfg = loadCfg();
-  // 面板位置始终恢复上次关闭时的位置；悬浮球坐标只用于展开动画的视觉起点。
+  // 恢复弹窗上次关闭的位置；悬浮球坐标仅用于展开动画的视觉起点。
   applyViewMode(cfg.viewMode, null);
   const mask = doc.getElementById('ark-term-mask');
   if (mask) {
@@ -697,7 +698,6 @@ function mount() {
     // 拖到任意屏幕角落仍然关闭弹窗；只隐藏弹窗，不改变悬浮球的位置。
     const vp = getViewport();
     const rc = sh.getBoundingClientRect();
-    saveFloatPos(rc.left - vp.left, rc.top - vp.top);
     const leftGap = rc.left - vp.left;
     const rightGap = vp.left + vp.vw - rc.right;
     const topGap = rc.top - vp.top;
@@ -710,12 +710,11 @@ function mount() {
     const atCorner = (nearTop || nearBottom) && (nearLeft || nearRight);
     if (!atCorner) return;
 
-    // 四角收起时先播放轻微缩小+淡出的动画，再真正关闭面板。
-    const finishCornerClose = () => {
-      closeTerminal();
-      // 保留悬浮球现有坐标；只切换为收起外观。
-      fab.setAttribute('data-tucked', '1');
-    };
+    // 以被拖到的屏幕角落为收缩原点，像窗口被吸入角落一样收起。
+    saveFloatPos(rc.left - vp.left, rc.top - vp.top);
+    const originX = nearLeft ? 'left' : 'right';
+    const originY = nearTop ? 'top' : 'bottom';
+    sh.style.setProperty('--ark-tuck-origin', `${originX} ${originY}`);
     sh.classList.remove('ark-corner-tucking');
     void sh.offsetWidth;
     sh.classList.add('ark-corner-tucking');
@@ -724,11 +723,14 @@ function mount() {
       if (finished) return;
       finished = true;
       sh.removeEventListener('transitionend', onEnd);
-      finishCornerClose();
+      closeTerminal();
+      fab.setAttribute('data-tucked', '1');
     };
-    const onEnd = e => { if (e.target === sh && e.propertyName === 'transform') finishOnce(); };
+    const onEnd = ev => {
+      if (ev.target === sh && ev.propertyName === 'transform') finishOnce();
+    };
     sh.addEventListener('transitionend', onEnd);
-    topWin.setTimeout(finishOnce, 260);
+    topWin.setTimeout(finishOnce, 360);
   };
   dBar?.addEventListener('pointerup', finishFloatDrag);
   dBar?.addEventListener('pointercancel', e => { if (wd?.pointerId === e.pointerId) wd = null; });
