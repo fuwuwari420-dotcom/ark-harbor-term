@@ -6,11 +6,12 @@ import {
   syncAndTrimFeed, toggleFeedPin, loadWorldbookData, matchMonth, extractDistrict, auditMessage
 } from './core.js';
 
+const TERM_VER = 'v1.0';
 const $p = pWin.$ || window.$;
 const doc = pWin.document;
 const POS_KEY = 'ark_fab_pos_v1';
 const BOOT_KEY = 'ark_boot_day_v1';
-const W = 50, H = 50, EDGE = 14;
+const W = 50, H = 50, EDGE = 28, TUCK_MS = 15000;
 const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
 
 const SVG_UNLOCK = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="7" width="10" height="7"/><path d="M5 7V5a3 3 0 0 1 5.6-1.5"/></svg>`;
