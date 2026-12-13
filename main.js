@@ -104,16 +104,22 @@ const FIX_CSS = `
   border-radius:0 !important; box-sizing:border-box !important;
 }
 
-/* 四角收起：柔和的终端退场感，先向角落滑移并收紧，再自然淡出。 */
-#ark-term-shell.ark-corner-tucking {
-  transform:translate(var(--ark-tuck-x, 0), var(--ark-tuck-y, 0)) scale(.94) !important;
+/* 拖到角落时先明显收紧；拖离角落立即恢复原尺寸。 */
+#ark-term-shell.ark-corner-preview {
+  transform:scale(.82) !important;
   transform-origin:var(--ark-tuck-origin, right top) !important;
-  opacity:0 !important;
-  filter:brightness(1.16) saturate(1.14) blur(.8px) !important;
+  transition:transform .13s cubic-bezier(.2, .75, .25, 1) !important;
+}
+/* 松手后再完成短促退场：保留实体感，渐隐只占很小一部分。 */
+#ark-term-shell.ark-corner-tucking {
+  transform:translate(var(--ark-tuck-x, 0), var(--ark-tuck-y, 0)) scale(.70) !important;
+  transform-origin:var(--ark-tuck-origin, right top) !important;
+  opacity:.92 !important;
+  filter:brightness(1.10) saturate(1.08) !important;
   transition:
-    transform .28s cubic-bezier(.4, 0, .2, 1),
-    opacity .26s ease-in,
-    filter .24s ease-in !important;
+    transform .20s cubic-bezier(.35, 0, .2, 1),
+    opacity .12s linear,
+    filter .16s ease-out !important;
   pointer-events:none !important;
 }
 
@@ -347,7 +353,7 @@ async function openTerminal() {
     mask.classList.add('open');
   }
   renderAll();
-  doc.getElementById('ark-term-shell')?.classList.remove('ark-corner-tucking');
+  doc.getElementById('ark-term-shell')?.classList.remove('ark-corner-tucking', 'ark-corner-preview');
   if (animateFromBall && mask) {
     const shell = doc.getElementById('ark-term-shell');
     const ball = doc.getElementById('ark-term-fab');
@@ -692,15 +698,38 @@ function mount() {
     if (Math.hypot(dx, dy) > 3) wd.moved = true;
     const { vw, vh } = getViewport();
     const rc = sh.getBoundingClientRect();
-    sh.style.left = clamp(wd.l + dx, 0, Math.max(0, vw - rc.width)) + 'px';
-    sh.style.top = clamp(wd.t + dy, 0, Math.max(0, vh - rc.height)) + 'px';
+    // 使用布局尺寸计算拖动边界，避免预览缩放后误把视觉尺寸当成真实尺寸。
+    const layoutW = sh.offsetWidth || rc.width;
+    const layoutH = sh.offsetHeight || rc.height;
+    sh.style.left = clamp(wd.l + dx, 0, Math.max(0, vw - layoutW)) + 'px';
+    sh.style.top = clamp(wd.t + dy, 0, Math.max(0, vh - layoutH)) + 'px';
+
+    // 拖动过程中实时判断是否进入角落吸附区；进入就预览缩小，拖出来立即复原。
+    const movedRect = sh.getBoundingClientRect();
+    const vp = getViewport();
+    const nearLeft = movedRect.left - vp.left <= 54;
+    const nearRight = vp.left + vp.vw - movedRect.right <= 54;
+    const nearTop = movedRect.top - vp.top <= 54;
+    const nearBottom = vp.top + vp.vh - movedRect.bottom <= 54;
+    const atCorner = (nearTop || nearBottom) && (nearLeft || nearRight);
+    if (atCorner) {
+      const originX = nearLeft ? 'left' : 'right';
+      const originY = nearTop ? 'top' : 'bottom';
+      sh.style.setProperty('--ark-tuck-origin', `${originX} ${originY}`);
+      sh.classList.add('ark-corner-preview');
+    } else {
+      sh.classList.remove('ark-corner-preview');
+    }
   });
   const finishFloatDrag = e => {
     if (!wd || wd.pointerId !== e.pointerId) return;
     const drag = wd;
     wd = null;
     try { dBar.releasePointerCapture(e.pointerId); } catch {}
-    if (!drag.moved || e.type !== 'pointerup' || loadCfg().viewMode !== 'float') return;
+    if (!drag.moved || e.type !== 'pointerup' || loadCfg().viewMode !== 'float') {
+      sh.classList.remove('ark-corner-preview');
+      return;
+    }
 
     // 拖到任意屏幕角落仍然关闭弹窗；只隐藏弹窗，不改变悬浮球的位置。
     const vp = getViewport();
@@ -715,7 +744,10 @@ function mount() {
     const nearTop = topGap <= cornerThreshold;
     const nearBottom = bottomGap <= cornerThreshold;
     const atCorner = (nearTop || nearBottom) && (nearLeft || nearRight);
-    if (!atCorner) return;
+    if (!atCorner) {
+      sh.classList.remove('ark-corner-preview');
+      return;
+    }
 
     // 在动画开始前保存面板的真实尺寸和位置；scale 动画会改变视觉边界，不能等收起后再读取。
     // offsetWidth/Height 读取布局尺寸，不受动画 transform 影响。
@@ -727,7 +759,7 @@ function mount() {
     sh.style.setProperty('--ark-tuck-origin', `${originX} ${originY}`);
     sh.style.setProperty('--ark-tuck-x', nearLeft ? '-7px' : '7px');
     sh.style.setProperty('--ark-tuck-y', nearTop ? '-5px' : '5px');
-    sh.classList.remove('ark-corner-tucking');
+    sh.classList.remove('ark-corner-preview', 'ark-corner-tucking');
     void sh.offsetWidth;
     sh.classList.add('ark-corner-tucking');
     let finished = false;
@@ -745,7 +777,7 @@ function mount() {
     topWin.setTimeout(finishOnce, 360);
   };
   dBar?.addEventListener('pointerup', finishFloatDrag);
-  dBar?.addEventListener('pointercancel', e => { if (wd?.pointerId === e.pointerId) wd = null; });
+  dBar?.addEventListener('pointercancel', e => { if (wd?.pointerId === e.pointerId) { wd = null; sh.classList.remove('ark-corner-preview'); } });
   grip?.addEventListener('pointerdown', e => {
     if (loadCfg().viewMode !== 'float') return;
     const rc = sh.getBoundingClientRect(); wr = { sx: e.clientX, sy: e.clientY, w: rc.width, h: rc.height };
