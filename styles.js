@@ -24,31 +24,33 @@ export const TERMINAL_CSS = `
 .ark-fab[data-edge="right"] .ark-fab-badge { right:auto; left:-2px; }
 .ark-fab-badge.warn-only { background:#f59e0b; color:#000; }
 
-/* 沿用 xipai 方案：全屏遮罩 + 居中/全屏响应式面板 */
+/* 显式视口尺寸，绕开 SillyTavern html 高度塌缩 */
 .ark-mask {
-  position:fixed; inset:0; z-index:9985;
+  position:fixed !important; top:0 !important; left:0 !important;
+  right:auto !important; bottom:auto !important;
+  width:100vw; height:100dvh; z-index:9985 !important;
   background:rgba(0,0,0,.62);
-  display:flex; align-items:center; justify-content:center;
-  padding:8px; box-sizing:border-box;
+  display:flex !important; align-items:center !important; justify-content:center !important;
+  padding:8px; box-sizing:border-box !important; margin:0 !important;
 }
 .ark-panel {
   --ark-bg:#050505; --ark-txt:#a0a0a0; --ark-hi:#ffffff; --ark-dim:#555555;
   --ark-acc:#00f3ff; --ark-brd:#333333; --ark-tint:rgba(0,0,0,0.12);
   --ark-anc-bg:rgba(0,243,255,0.03); --ark-anc-bd:rgba(0,243,255,0.3);
-  width:min(460px, 100%); height:min(740px, 100%); max-height:min(740px, 100%);
+  width:min(460px, 100%); height:min(740px, 100%); max-height:100%;
   display:flex; flex-direction:column; overflow:hidden; position:relative;
   background:var(--ark-bg); color:var(--ark-txt);
   border:1px solid var(--ark-brd); border-top:3px solid var(--ark-acc); border-radius:6px;
   font-family:Consolas,Monaco,'PingFang SC','Microsoft YaHei',monospace;
   font-size:14px; box-shadow:0 18px 48px rgba(0,0,0,.75);
 }
-.ark-mask.ark-full { padding:0; }
+.ark-mask.ark-full { padding:0 !important; }
 .ark-mask.ark-full .ark-panel {
-  width:100%; height:100%; max-height:100dvh;
+  width:100% !important; height:100% !important; max-height:100% !important;
   border-radius:0; border-left:0; border-right:0; border-bottom:0;
 }
-.ark-mask.ark-win { padding:14px 10px; }
-.ark-mask.ark-win .ark-panel { width:min(440px, 100%); height:min(680px, 82dvh); max-height:82dvh; }
+.ark-mask.ark-win { padding:16px 12px !important; }
+.ark-mask.ark-win .ark-panel { width:min(440px, 100%); height:min(660px, 80%); max-height:86%; }
 
 .ark-panel * { box-sizing:border-box; }
 .ark-panel .ark-scan {
