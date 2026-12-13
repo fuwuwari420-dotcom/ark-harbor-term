@@ -1,5 +1,5 @@
 import { THEMES, pWin, loadCfg, saveCfg } from './themes.js';
-import { TERMINAL_CSS } from './styles.js';
+import { TERMINAL_CSS } from './styles.js?v=3';
 import {
   META_MARK, FEED_MAX, CHANNELS, esc, itemKey, popToast,
   readChatMeta, writeChatMeta, getLatestStatData, getLatestHeaderInfo,
@@ -34,6 +34,8 @@ function getEffectiveViewMode(cfg) {
 function applyMaskMode() {
   const mask = doc.querySelector('body > .ark-mask');
   if (!mask) return;
+  mask.style.setProperty('width', pWin.innerWidth + 'px', 'important');
+  mask.style.setProperty('height', pWin.innerHeight + 'px', 'important');
   const isFull = getEffectiveViewMode(loadCfg()) === 'full';
   mask.classList.toggle('ark-full', isFull);
   mask.classList.toggle('ark-win', !isFull);
@@ -96,7 +98,7 @@ async function openTerminal() {
   const $mask = $p(
     '<div class="ark-mask"><div class="ark-panel">' +
     '<div class="ark-scan"></div>' +
-    '<div class="ark-t-top"><div class="ark-t-top-title">ARK HARBOR PSB // v2</div>' +
+    '<div class="ark-t-top"><div class="ark-t-top-title">ARK HARBOR PSB // v3</div>' +
     '<div class="ark-t-top-acts">' +
     '<button class="ark-t-iconbtn" id="arkTopSysBtn" style="display:none;"><span class="ark-led ok" id="arkTopLed"></span> SYS</button>' +
     '<button class="ark-t-iconbtn" id="arkViewBtn">浮窗</button>' +
@@ -391,6 +393,7 @@ function mount() {
 
   const onResize = () => { place(); applyMaskMode(); };
   place(); applyThemeAndFont(); updateAlerts(); ensureWB(false);
+  popToast('success', '特勤处终端 v3 已就绪');
   pWin.addEventListener('resize', onResize);
   window.addEventListener('pagehide', () => { pWin.removeEventListener('resize', onResize); $p('#ark-term-style, body > .ark-fab, body > .ark-mask').remove(); });
 }
