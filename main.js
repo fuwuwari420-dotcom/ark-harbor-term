@@ -104,12 +104,12 @@ const FIX_CSS = `
   border-radius:0 !important; box-sizing:border-box !important;
 }
 
-/* 角落预览：使用固定支点和更柔和的缓动，避免进出感应区时出现顿挫。 */
+/* 角落预览使用统一的过渡属性：进入和拖离时都平滑缩放。 */
 #ark-term-mask.float-mode #ark-term-shell {
-  transition:transform .28s cubic-bezier(.22, 1, .36, 1) !important;
+  transition:transform .30s cubic-bezier(.22, .61, .36, 1), opacity .22s ease !important;
   will-change:transform;
 }
-#ark-term-shell.ark-corner-preview {
+#ark-term-mask.float-mode #ark-term-shell.ark-corner-preview {
   transform:scale(.82) !important;
   transform-origin:var(--ark-tuck-origin, right top) !important;
 }
@@ -121,8 +121,8 @@ const FIX_CSS = `
   filter:brightness(1.08) saturate(1.05) !important;
   transition:
     transform .26s cubic-bezier(.35, 0, .2, 1),
-    opacity .16s linear,
-    filter .2s ease-out !important;
+    opacity .14s linear,
+    filter .18s ease-out !important;
   pointer-events:none !important;
 }
 
@@ -691,11 +691,7 @@ function mount() {
   let wd = null, wr = null;
   dBar?.addEventListener('pointerdown', e => {
     if (loadCfg().viewMode !== 'float' || e.target.closest('button')) return;
-    // 拖动位置使用面板在遮罩内的布局坐标，不读取可能已缩放的视觉边界。
-    wd = {
-      pointerId: e.pointerId, sx: e.clientX, sy: e.clientY,
-      l: sh.offsetLeft, t: sh.offsetTop, moved: false, previewingCorner: false
-    };
+    wd = { pointerId: e.pointerId, sx: e.clientX, sy: e.clientY, l: sh.offsetLeft, t: sh.offsetTop, moved: false, previewing: false };
     try { dBar.setPointerCapture(e.pointerId); } catch {}
   });
   dBar?.addEventListener('pointermove', e => {
@@ -705,33 +701,33 @@ function mount() {
     const { vw, vh } = getViewport();
     const layoutW = sh.offsetWidth;
     const layoutH = sh.offsetHeight;
-    sh.style.left = clamp(wd.l + dx, 0, Math.max(0, vw - layoutW)) + 'px';
-    sh.style.top = clamp(wd.t + dy, 0, Math.max(0, vh - layoutH)) + 'px';
+    // 拖动时允许最多 24px 越过视口边缘，避免边缘 clamp 产生“吸住”的手感。
+    // 松手时若没有触发角落收起，再把窗口安全地放回可视范围。
+    const overshoot = 24;
+    const left = clamp(wd.l + dx, -overshoot, Math.max(-overshoot, vw - layoutW + overshoot));
+    const top = clamp(wd.t + dy, -overshoot, Math.max(-overshoot, vh - layoutH + overshoot));
+    sh.style.left = left + 'px';
+    sh.style.top = top + 'px';
 
-    // 只用未缩放的布局边界判断感应区，避免 scale(.82) 反过来改变触发条件。
-    const left = sh.offsetLeft;
-    const top = sh.offsetTop;
+    // 只使用未缩放布局坐标判断角落区域。缩小感应区，不做吸附或自动位移。
     const rightGap = vw - left - layoutW;
     const bottomGap = vh - top - layoutH;
-    const enter = 40;
-    const leave = 56; // 退出阈值略大于进入阈值，形成缓冲带，防止边界反复触发。
-    const threshold = wd.previewingCorner ? leave : enter;
-    const nearLeft = left <= threshold;
-    const nearRight = rightGap <= threshold;
-    const nearTop = top <= threshold;
-    const nearBottom = bottomGap <= threshold;
+    const sensor = 22;
+    const nearLeft = left <= sensor;
+    const nearRight = rightGap <= sensor;
+    const nearTop = top <= sensor;
+    const nearBottom = bottomGap <= sensor;
     const atCorner = (nearTop || nearBottom) && (nearLeft || nearRight);
-
-    if (atCorner && !wd.previewingCorner) {
-      // 只在首次进入时设定缩放支点；预览期间保持不变，避免支点切换造成视觉跳动。
+    if (atCorner && !wd.previewing) {
+      // 进入时只设一次缩放原点；预览期间不反复改 origin，避免细微跳位。
       const originX = nearLeft ? 'left' : 'right';
       const originY = nearTop ? 'top' : 'bottom';
       sh.style.setProperty('--ark-tuck-origin', `${originX} ${originY}`);
       sh.classList.add('ark-corner-preview');
-      wd.previewingCorner = true;
-    } else if (!atCorner && wd.previewingCorner) {
+      wd.previewing = true;
+    } else if (!atCorner && wd.previewing) {
       sh.classList.remove('ark-corner-preview');
-      wd.previewingCorner = false;
+      wd.previewing = false;
     }
   });
   const finishFloatDrag = e => {
@@ -746,7 +742,6 @@ function mount() {
 
     // 拖到任意屏幕角落仍然关闭弹窗；只隐藏弹窗，不改变悬浮球的位置。
     const vp = getViewport();
-    // 结束拖动时同样使用未缩放的布局坐标，保证预览状态不会改变最终收起判定。
     const layoutLeft = sh.offsetLeft;
     const layoutTop = sh.offsetTop;
     const layoutW = sh.offsetWidth;
@@ -755,7 +750,7 @@ function mount() {
     const rightGap = vp.vw - layoutLeft - layoutW;
     const topGap = layoutTop;
     const bottomGap = vp.vh - layoutTop - layoutH;
-    const cornerThreshold = 40;
+    const cornerThreshold = 22;
     const nearLeft = leftGap <= cornerThreshold;
     const nearRight = rightGap <= cornerThreshold;
     const nearTop = topGap <= cornerThreshold;
@@ -763,15 +758,17 @@ function mount() {
     const atCorner = (nearTop || nearBottom) && (nearLeft || nearRight);
     if (!atCorner) {
       sh.classList.remove('ark-corner-preview');
+      sh.style.left = clamp(layoutLeft, 0, Math.max(0, vp.vw - layoutW)) + 'px';
+      sh.style.top = clamp(layoutTop, 0, Math.max(0, vp.vh - layoutH)) + 'px';
       return;
     }
 
     // 在动画开始前保存面板的真实尺寸和位置；scale 动画会改变视觉边界，不能等收起后再读取。
     // offsetWidth/Height 读取布局尺寸，不受动画 transform 影响。
-    saveFloatSize(sh.offsetWidth, sh.offsetHeight);
+    saveFloatSize(layoutW, layoutH);
     saveFloatPos(layoutLeft, layoutTop);
     state._skipFloatSaveOnClose = true;
-    if (!drag.previewingCorner) {
+    if (!drag.previewing) {
       const originX = nearLeft ? 'left' : 'right';
       const originY = nearTop ? 'top' : 'bottom';
       sh.style.setProperty('--ark-tuck-origin', `${originX} ${originY}`);
@@ -797,7 +794,7 @@ function mount() {
   dBar?.addEventListener('pointercancel', e => { if (wd?.pointerId === e.pointerId) { wd = null; sh.classList.remove('ark-corner-preview'); } });
   grip?.addEventListener('pointerdown', e => {
     if (loadCfg().viewMode !== 'float') return;
-    wr = { sx: e.clientX, sy: e.clientY, w: sh.offsetWidth, h: sh.offsetHeight };
+    const rc = sh.getBoundingClientRect(); wr = { sx: e.clientX, sy: e.clientY, w: rc.width, h: rc.height };
     try { grip.setPointerCapture(e.pointerId); } catch {}
     e.stopPropagation();
   });
