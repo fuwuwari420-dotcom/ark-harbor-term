@@ -191,6 +191,10 @@ function applyViewMode(mode) {
     const hadSize = Number.parseFloat(sh.style.width) > 0 && Number.parseFloat(sh.style.height) > 0;
     const w = clamp(hadSize ? rect.width : Math.min(400, maxW), minW, maxW);
     const h = clamp(hadSize ? rect.height : Math.min(560, maxH), minH, maxH);
+    sh.style.setProperty('min-width', minW + 'px', 'important');
+    sh.style.setProperty('min-height', minH + 'px', 'important');
+    sh.style.setProperty('max-width', maxW + 'px', 'important');
+    sh.style.setProperty('max-height', maxH + 'px', 'important');
     sh.style.setProperty('width', w + 'px', 'important');
     sh.style.setProperty('height', h + 'px', 'important');
     sh.style.left = clamp(sh.offsetLeft || (vw - w - 16), 0, Math.max(0, vw - w)) + 'px';
@@ -198,7 +202,7 @@ function applyViewMode(mode) {
     return;
   }
 
-  sh.style.left = ''; sh.style.top = ''; sh.style.removeProperty('position'); sh.style.removeProperty('width'); sh.style.removeProperty('height');
+  sh.style.left = ''; sh.style.top = ''; sh.style.removeProperty('position'); sh.style.removeProperty('width'); sh.style.removeProperty('height'); sh.style.removeProperty('min-width'); sh.style.removeProperty('min-height'); sh.style.removeProperty('max-width'); sh.style.removeProperty('max-height');
   if (mode === 'full') mask.classList.add('full-mode');
   else mask.classList.add('center-mode');
 }
@@ -258,6 +262,10 @@ function maybeRunDailyBoot(cfg) {
 }
 
 async function openTerminal() {
+  const animateFromBall = state._openFromTucked === true && loadCfg().viewMode === 'float';
+  const openingBallRect = state._tuckedBallRect || null;
+  state._openFromTucked = false;
+  state._tuckedBallRect = null;
   state.isOpen = true;
   state._cancelTuck?.();
   await ensureWB(false);
@@ -274,6 +282,37 @@ async function openTerminal() {
     mask.classList.add('open');
   }
   renderAll();
+  if (animateFromBall && mask) {
+    const shell = doc.getElementById('ark-term-shell');
+    const ball = doc.getElementById('ark-term-fab');
+    if (shell && ball) {
+      const sr = shell.getBoundingClientRect();
+      const br = openingBallRect || ball.getBoundingClientRect();
+      const originX = br.left + br.width / 2 - sr.left;
+      const originY = br.top + br.height / 2 - sr.top;
+      mask.classList.add('ark-opening');
+      shell.style.transformOrigin = `${originX}px ${originY}px`;
+      shell.style.transition = 'none';
+      shell.style.transform = 'scale(0.08)';
+      shell.style.opacity = '0.55';
+      // 先提交角落起始状态，再在下一帧展开，避免首帧闪出完整居中面板。
+      void shell.offsetWidth;
+      topWin.requestAnimationFrame(() => {
+        shell.style.transition = 'transform 340ms cubic-bezier(.2,.75,.25,1), opacity 240ms ease';
+        shell.style.transform = 'scale(1)';
+        shell.style.opacity = '1';
+      });
+      const finish = () => {
+        shell.style.removeProperty('transform');
+        shell.style.removeProperty('transform-origin');
+        shell.style.removeProperty('transition');
+        shell.style.removeProperty('opacity');
+        mask.classList.remove('ark-opening');
+      };
+      shell.addEventListener('transitionend', e => { if (e.propertyName === 'transform') finish(); }, { once: true });
+      setTimeout(finish, 500);
+    }
+  }
   maybeRunDailyBoot(cfg);
 }
 function closeTerminal() {
@@ -541,6 +580,10 @@ function mount() {
       const minW = Math.min(vw * 0.3, maxW), minH = Math.min(vh * 0.3, maxH);
       const rc = sh.getBoundingClientRect();
       const w = clamp(rc.width, minW, maxW), h = clamp(rc.height, minH, maxH);
+      sh.style.setProperty('min-width', minW + 'px', 'important');
+      sh.style.setProperty('min-height', minH + 'px', 'important');
+      sh.style.setProperty('max-width', maxW + 'px', 'important');
+      sh.style.setProperty('max-height', maxH + 'px', 'important');
       sh.style.setProperty('width', w + 'px', 'important');
       sh.style.setProperty('height', h + 'px', 'important');
       sh.style.left = clamp(sh.offsetLeft, 0, Math.max(0, vw - w)) + 'px';
@@ -617,9 +660,18 @@ function mount() {
     const { vw, vh } = getViewport();
     const maxW = Math.max(1, vw - 16), maxH = Math.max(1, vh - 16);
     const minW = Math.min(vw * 0.3, maxW), minH = Math.min(vh * 0.3, maxH);
-    const left = sh.offsetLeft, top = sh.offsetTop;
-    const availableW = Math.max(1, Math.min(maxW, vw - left - 8));
-    const availableH = Math.max(1, Math.min(maxH, vh - top - 8));
+    let left = sh.offsetLeft, top = sh.offsetTop;
+    // 确保窗口右侧/底部有足够空间容纳 30% 的最小尺寸。
+    left = clamp(left, 0, Math.max(0, vw - minW - 8));
+    top = clamp(top, 0, Math.max(0, vh - minH - 8));
+    sh.style.left = left + 'px';
+    sh.style.top = top + 'px';
+    const availableW = Math.max(minW, Math.min(maxW, vw - left - 8));
+    const availableH = Math.max(minH, Math.min(maxH, vh - top - 8));
+    sh.style.setProperty('min-width', minW + 'px', 'important');
+    sh.style.setProperty('min-height', minH + 'px', 'important');
+    sh.style.setProperty('max-width', maxW + 'px', 'important');
+    sh.style.setProperty('max-height', maxH + 'px', 'important');
     sh.style.setProperty('width', clamp(wr.w + e.clientX - wr.sx, minW, availableW) + 'px', 'important');
     sh.style.setProperty('height', clamp(wr.h + e.clientY - wr.sy, minH, availableH) + 'px', 'important');
   });
@@ -676,6 +728,8 @@ function mount() {
   let start = null, dragged = false, thresh = 6, justOpened = 0;
   fab.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    state._openFromTucked = fab.getAttribute('data-tucked') === '1';
+    state._tuckedBallRect = state._openFromTucked ? fab.getBoundingClientRect() : null;
     cancelTuck();
     thresh = e.pointerType === 'mouse' ? 3 : 5;
     start = { x: e.clientX, y: e.clientY, l: curLeft, t: curTop };
@@ -687,6 +741,8 @@ function mount() {
     const dx = e.clientX - start.x, dy = e.clientY - start.y;
     if (!dragged && Math.hypot(dx, dy) < thresh) return;
     dragged = true;
+    state._openFromTucked = false;
+    state._tuckedBallRect = null;
     fab.classList.add('ark-drag');
     fab.setAttribute('data-edge', 'none');
     applyBallPos(start.l + dx, start.t + dy, false);
