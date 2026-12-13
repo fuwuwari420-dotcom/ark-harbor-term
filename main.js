@@ -1,4 +1,4 @@
-import { THEMES, pWin, getThemeGroup, detectTone, loadCfg, saveCfg } from './themes.js';
+import { THEMES, getThemeGroup, detectTone, loadCfg, saveCfg } from './themes.js';
 import { TERMINAL_CSS } from './styles.js';
 import {
   META_MARK, FEED_MAX, CHANNELS, CH_CLASS, esc, itemKey, popToast,
@@ -7,12 +7,20 @@ import {
 } from './core.js';
 
 const TERM_VER = 'v1.0';
-const $p = pWin.$ || window.$;
-const doc = pWin.document;
+let topWin = window;
+try {
+  if (window.top && window.top.document) topWin = window.top;
+  else if (window.parent && window.parent.document) topWin = window.parent;
+} catch {}
+const doc = topWin.document;
+
 const POS_KEY = 'ark_fab_pos_v1';
 const BOOT_KEY = 'ark_boot_day_v1';
-const W = 50, H = 50, EDGE = 28, TUCK_MS = 15000;
-const clamp = (v, a, b) => Math.min(Math.max(Number.isFinite(v) ? v : a, a), b);
+const W = 50, H = 50, EDGE = 42;
+const clamp = (v, a, b) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(Math.max(n, a), b) : a;
+};
 
 const SVG_UNLOCK = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="7" width="10" height="7"/><path d="M5 7V5a3 3 0 0 1 5.6-1.5"/></svg>`;
 const SVG_LOCK   = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M5 7V5a3 3 0 0 1 6 0v2h2v8H3V7h2zm1.6 0h2.8V5a1.4 1.4 0 0 0-2.8 0v2z"/></svg>`;
@@ -42,19 +50,19 @@ function rollPings() {
 
 function readPos() {
   try {
-    const r = pWin.localStorage.getItem(POS_KEY);
-    if (r) {
-      const o = JSON.parse(r);
-      const x = Number(o?.x ?? o?.横);
-      const y = Number(o?.y ?? o?.纵);
-      if (Number.isFinite(x) && Number.isFinite(y)) return { x: clamp(x, 0, 1), y: clamp(y, 0, 1) };
+    const r = JSON.parse(topWin.localStorage.getItem(POS_KEY) || '{}');
+    const x = Number(r?.x ?? r?.横);
+    const y = Number(r?.y ?? r?.纵);
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      return { x: clamp(x, 0, 1), y: clamp(y, 0.06, 0.92) };
     }
   } catch {}
   return { x: 1, y: 0.62 };
 }
 function savePos(pos) {
-  try { pWin.localStorage.setItem(POS_KEY, JSON.stringify(pos)); } catch {}
-  try { if (typeof updateVariablesWith === 'function') updateVariablesWith(v => { v.ark_fab_pos = pos; return v; }, { type: 'global' }); } catch {}
+  const clean = { x: clamp(pos.x, 0, 1), y: clamp(pos.y, 0.06, 0.92) };
+  try { topWin.localStorage.setItem(POS_KEY, JSON.stringify(clean)); } catch {}
+  try { if (typeof updateVariablesWith === 'function') updateVariablesWith(v => { v.ark_fab_pos = clean; return v; }, { type: 'global' }); } catch {}
 }
 
 function applyThemeAndFont() {
@@ -68,7 +76,7 @@ function applyThemeAndFont() {
     sh.dataset.tone = detectTone(t);
     sh.style.fontSize = (Number(cfg.termFontSize) || 14) + 'px';
   }
-  const fab = doc.querySelector('.ark-fab');
+  const fab = doc.getElementById('ark-term-fab');
   if (fab) {
     fab.style.setProperty('--ark-bg', t['--ark-bg']);
     fab.style.setProperty('--ark-acc', t['--ark-acc']);
@@ -83,9 +91,10 @@ function applyViewMode(mode) {
   if (mode === 'float') {
     mask.classList.add('float-mode');
     if (!sh.style.width) {
-      const w = Math.min(400, pWin.innerWidth - 24), h = Math.min(580, pWin.innerHeight - 90);
+      const vw = topWin.innerWidth || 360, vh = topWin.innerHeight || 640;
+      const w = Math.min(400, vw - 24), h = Math.min(580, vh - 90);
       sh.style.width = w + 'px'; sh.style.height = h + 'px';
-      sh.style.left = Math.max(12, pWin.innerWidth - w - 16) + 'px'; sh.style.top = '58px';
+      sh.style.left = Math.max(12, vw - w - 16) + 'px'; sh.style.top = '58px';
     }
   } else {
     if (mode === 'full') mask.classList.add('full-mode');
@@ -114,8 +123,8 @@ function skipBoot() {
 function maybeRunDailyBoot(cfg) {
   const today = todayStr();
   try {
-    if (pWin.localStorage.getItem(BOOT_KEY) === today) return;
-    pWin.localStorage.setItem(BOOT_KEY, today);
+    if (topWin.localStorage.getItem(BOOT_KEY) === today) return;
+    topWin.localStorage.setItem(BOOT_KEY, today);
   } catch {}
   skipBoot();
   const ov = doc.getElementById('ark-boot-overlay');
@@ -150,14 +159,18 @@ async function openTerminal() {
   if (state.diagnostics.length > 0) state.tab = 'settings';
   const cfg = loadCfg();
   applyViewMode(cfg.viewMode);
-  doc.getElementById('ark-term-mask')?.classList.add('open');
+  const mask = doc.getElementById('ark-term-mask');
+  if (mask) {
+    if (mask.parentNode !== doc.body || doc.body.lastElementChild !== mask) doc.body.appendChild(mask);
+    mask.classList.add('open');
+  }
   renderAll();
   maybeRunDailyBoot(cfg);
 }
 function closeTerminal() {
   state.isOpen = false; skipBoot();
   doc.getElementById('ark-term-mask')?.classList.remove('open');
-  state._scheduleTuck?.();
+  state._scheduleTuck?.(15000);
 }
 
 function renderAnchorBox(ctxText, teamNames, showUnit) {
@@ -360,7 +373,7 @@ function renderAll() {
   doc.getElementById('arkCopyFix')?.addEventListener('click', e => {
     const hints = [...new Set(state.diagnostics.map(d => d.promptHint))];
     const txt = '请按规则修正上一轮变量输出：\n' + hints.map((h, i) => `${i + 1}. ${h}`).join('\n');
-    const clip = pWin.navigator?.clipboard || navigator?.clipboard;
+    const clip = topWin.navigator?.clipboard || navigator?.clipboard;
     if (clip?.writeText) clip.writeText(txt).catch(() => {});
     else { const ta = doc.createElement('textarea'); ta.value = txt; doc.body.appendChild(ta); ta.select(); try { doc.execCommand('copy'); } catch {} ta.remove(); }
     e.target.textContent = '[ 已复制纠错提示词 ✓ ]';
@@ -369,14 +382,29 @@ function renderAll() {
 }
 
 function mount() {
-  if (!$p || !doc?.body) return;
-  $p('#ark-term-style, .ark-fab, #ark-term-mask', doc).remove();
-  $p(`<style id="ark-term-style">${TERMINAL_CSS}</style>`).appendTo(doc.head);
+  if (!doc || !doc.body) return;
+  ['ark-term-style', 'ark-term-fab', 'ark-term-mask'].forEach(id => doc.getElementById(id)?.remove());
+  doc.querySelectorAll('body > .ark-fab').forEach(el => el.remove());
 
-  const $fab = $p('<div class="ark-fab" role="button" tabindex="0" aria-label="打开特勤处干员终端"><span class="ark-fab-dot" id="arkFabDot"></span><span class="ark-fab-m">PSB</span><span class="ark-fab-s">TERM</span></div>').appendTo(doc.body);
-  const $mask = $p('<div id="ark-term-mask"><div id="ark-term-shell"><div class="ark-scan"></div><div id="ark-boot-overlay"></div><div class="ark-top" id="arkDragBar"><div class="ark-top-title">Ark Harbor Public Safety Bureau</div><div class="ark-top-acts"><button class="ark-ibtn" id="arkTopSysBtn" style="display:none;"><span class="ark-led-orb ok" id="arkTopLed"></span><span>SYS</span></button><button class="ark-ibtn" id="arkCloseBtn">[×]</button></div></div><div class="ark-body" id="arkTermBody"></div><div class="ark-nav" id="arkTermNav"></div><div id="ark-resize-grip"></div></div></div>').appendTo(doc.body);
+  const styleEl = doc.createElement('style');
+  styleEl.id = 'ark-term-style';
+  styleEl.textContent = TERMINAL_CSS + `\n#ark-term-fab{z-index:2147483000!important;}#ark-term-mask{z-index:2147483010!important;}`;
+  doc.head.appendChild(styleEl);
 
-  $mask.on('click', e => { if (e.target === $mask[0]) closeTerminal(); });
+  const fab = doc.createElement('div');
+  fab.id = 'ark-term-fab';
+  fab.className = 'ark-fab';
+  fab.setAttribute('role', 'button');
+  fab.setAttribute('tabindex', '0');
+  fab.innerHTML = '<span class="ark-fab-dot" id="arkFabDot"></span><span class="ark-fab-m">PSB</span><span class="ark-fab-s">TERM</span>';
+  doc.body.appendChild(fab);
+
+  const mask = doc.createElement('div');
+  mask.id = 'ark-term-mask';
+  mask.innerHTML = '<div id="ark-term-shell"><div class="ark-scan"></div><div id="ark-boot-overlay"></div><div class="ark-top" id="arkDragBar"><div class="ark-top-title">Ark Harbor Public Safety Bureau</div><div class="ark-top-acts"><button class="ark-ibtn" id="arkTopSysBtn" style="display:none;"><span class="ark-led-orb ok" id="arkTopLed"></span><span>SYS</span></button><button class="ark-ibtn" id="arkCloseBtn">[×]</button></div></div><div class="ark-body" id="arkTermBody"></div><div class="ark-nav" id="arkTermNav"></div><div id="ark-resize-grip"></div></div>';
+  doc.body.appendChild(mask);
+
+  mask.addEventListener('click', e => { if (e.target === mask) closeTerminal(); });
   doc.getElementById('ark-boot-overlay')?.addEventListener('click', skipBoot);
   doc.getElementById('arkCloseBtn')?.addEventListener('click', closeTerminal);
   doc.getElementById('arkTopSysBtn')?.addEventListener('click', () => { state.tab = 'settings'; renderAll(); });
@@ -390,8 +418,8 @@ function mount() {
   });
   dBar?.addEventListener('pointermove', e => {
     if (!wd) return;
-    sh.style.left = clamp(wd.l + e.clientX - wd.sx, 0, Math.max(pWin.innerWidth - 80, 0)) + 'px';
-    sh.style.top = clamp(wd.t + e.clientY - wd.sy, 0, Math.max(pWin.innerHeight - 60, 0)) + 'px';
+    sh.style.left = clamp(wd.l + e.clientX - wd.sx, 0, Math.max((topWin.innerWidth || 360) - 80, 0)) + 'px';
+    sh.style.top = clamp(wd.t + e.clientY - wd.sy, 0, Math.max((topWin.innerHeight || 640) - 60, 0)) + 'px';
   });
   dBar?.addEventListener('pointerup', () => wd = null); dBar?.addEventListener('pointercancel', () => wd = null);
   grip?.addEventListener('pointerdown', e => {
@@ -402,73 +430,101 @@ function mount() {
   });
   grip?.addEventListener('pointermove', e => {
     if (!wr) return;
-    sh.style.width = clamp(wr.w + e.clientX - wr.sx, 300, Math.max(pWin.innerWidth - 16, 300)) + 'px';
-    sh.style.height = clamp(wr.h + e.clientY - wr.sy, 380, Math.max(pWin.innerHeight - 24, 380)) + 'px';
+    sh.style.width = clamp(wr.w + e.clientX - wr.sx, 290, Math.max((topWin.innerWidth || 360) - 16, 290)) + 'px';
+    sh.style.height = clamp(wr.h + e.clientY - wr.sy, 360, Math.max((topWin.innerHeight || 640) - 24, 360)) + 'px';
   });
   grip?.addEventListener('pointerup', () => wr = null); grip?.addEventListener('pointercancel', () => wr = null);
 
-  const el = $fab[0];
-  let tuckTimer = null;
-  function cancelTuck() { clearTimeout(tuckTimer); tuckTimer = null; $fab.attr('data-tucked', '0'); }
-  function scheduleTuck() {
+  // 悬浮球纯数值坐标跟手 + 边缘磁吸 + 1.2秒拖拽贴边收起 / 15秒无操作收起
+  let curLeft = 0, curTop = 220, tuckTimer = null;
+  function getBounds() {
+    const vw = Math.max(topWin.innerWidth || doc.documentElement.clientWidth || 360, 200);
+    const vh = Math.max(topWin.innerHeight || doc.documentElement.clientHeight || 640, 240);
+    return { maxW: Math.max(vw - W, 0), maxH: Math.max(vh - H, 60) };
+  }
+  function cancelTuck() {
+    clearTimeout(tuckTimer); tuckTimer = null;
+    fab.setAttribute('data-tucked', '0');
+  }
+  function scheduleTuck(ms = 15000) {
     cancelTuck();
-    const edge = $fab.attr('data-edge');
+    const edge = fab.getAttribute('data-edge');
     if (state.isOpen || (edge !== 'left' && edge !== 'right')) return;
     tuckTimer = setTimeout(() => {
-      if (!state.isOpen && ($fab.attr('data-edge') === 'left' || $fab.attr('data-edge') === 'right')) {
-        $fab.attr('data-tucked', '1');
+      const curEdge = fab.getAttribute('data-edge');
+      if (!state.isOpen && (curEdge === 'left' || curEdge === 'right')) {
+        fab.setAttribute('data-tucked', '1');
       }
-    }, TUCK_MS);
+    }, ms);
   }
   state._cancelTuck = cancelTuck;
   state._scheduleTuck = scheduleTuck;
 
-  function markEdge() {
-    const l = el.getBoundingClientRect().left, maxW = Math.max(pWin.innerWidth - W, 0);
-    if (l <= EDGE) $fab.css('left', '0px').attr('data-edge', 'left');
-    else if (l >= maxW - EDGE) $fab.css('left', maxW + 'px').attr('data-edge', 'right');
-    else $fab.attr('data-edge', 'none');
+  function applyBallPos(nx, ny, snap) {
+    const { maxW, maxH } = getBounds();
+    curLeft = clamp(nx, 0, maxW);
+    curTop = clamp(ny, 14, Math.max(maxH - 14, 14));
+    if (snap) {
+      if (curLeft <= EDGE) { curLeft = 0; fab.setAttribute('data-edge', 'left'); }
+      else if (curLeft >= maxW - EDGE) { curLeft = maxW; fab.setAttribute('data-edge', 'right'); }
+      else { fab.setAttribute('data-edge', 'none'); }
+    }
+    fab.style.left = curLeft + 'px';
+    fab.style.top = curTop + 'px';
+    fab.style.right = 'auto';
+    fab.style.bottom = 'auto';
   }
+
   function place() {
-    const pos = readPos(), maxW = Math.max(pWin.innerWidth - W, 0), maxH = Math.max(pWin.innerHeight - H, 0);
-    $fab.css({
-      left: clamp(pos.x * maxW, 0, maxW) + 'px',
-      top: clamp(pos.y * maxH, 4, Math.max(maxH - 4, 4)) + 'px',
-      right: 'auto',
-      bottom: 'auto'
-    });
-    markEdge();
-    scheduleTuck();
+    const pos = readPos(), { maxW, maxH } = getBounds();
+    applyBallPos(pos.x * maxW, pos.y * maxH, true);
+    scheduleTuck(15000);
   }
 
   let start = null, dragged = false, thresh = 6, justOpened = 0;
-  el.addEventListener('pointerdown', e => {
+  fab.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     cancelTuck();
-    const r = el.getBoundingClientRect(); thresh = e.pointerType === 'mouse' ? 6 : 12;
-    start = { x: e.clientX, y: e.clientY, l: r.left, t: r.top }; dragged = false;
-    try { el.setPointerCapture(e.pointerId); } catch {}
+    thresh = e.pointerType === 'mouse' ? 6 : 10;
+    start = { x: e.clientX, y: e.clientY, l: curLeft, t: curTop };
+    dragged = false;
+    try { fab.setPointerCapture(e.pointerId); } catch {}
   });
-  el.addEventListener('pointermove', e => {
+  fab.addEventListener('pointermove', e => {
     if (!start) return;
     const dx = e.clientX - start.x, dy = e.clientY - start.y;
     if (!dragged && Math.hypot(dx, dy) < thresh) return;
     dragged = true;
-    $fab.addClass('ark-drag').css({ left: clamp(start.l + dx, 0, Math.max(pWin.innerWidth - W, 0)) + 'px', top: clamp(start.t + dy, 4, Math.max(pWin.innerHeight - H - 4, 4)) + 'px' });
+    fab.classList.add('ark-drag');
+    fab.setAttribute('data-edge', 'none');
+    applyBallPos(start.l + dx, start.t + dy, false);
   });
   function endDrag(e) {
     if (!start) return;
-    start = null; $fab.removeClass('ark-drag');
-    try { el.releasePointerCapture(e.pointerId); } catch {}
-    if (!dragged) { if (e.type === 'pointerup' && e.pointerType !== 'mouse') { justOpened = Date.now(); openTerminal(); } return; }
-    markEdge();
-    const r = el.getBoundingClientRect();
-    savePos({ x: clamp(r.left / Math.max(pWin.innerWidth - W, 1), 0, 1), y: clamp(r.top / Math.max(pWin.innerHeight - H, 1), 0, 1) });
-    scheduleTuck();
+    start = null;
+    fab.classList.remove('ark-drag');
+    try { fab.releasePointerCapture(e.pointerId); } catch {}
+    if (!dragged) {
+      if (e.type === 'pointerup' && e.pointerType !== 'mouse') {
+        justOpened = Date.now(); openTerminal();
+      } else {
+        scheduleTuck(15000);
+      }
+      return;
+    }
+    applyBallPos(curLeft, curTop, true);
+    const { maxW, maxH } = getBounds();
+    savePos({ x: curLeft / Math.max(maxW, 1), y: curTop / Math.max(maxH, 1) });
+    // 手动拖到边缘松手后 1.2 秒立刻灵敏收起
+    scheduleTuck(1200);
   }
-  el.addEventListener('pointerup', endDrag);
-  el.addEventListener('pointercancel', endDrag);
-  el.addEventListener('click', () => { if (dragged) { dragged = false; return; } if (Date.now() - justOpened < 800) return; openTerminal(); });
+  fab.addEventListener('pointerup', endDrag);
+  fab.addEventListener('pointercancel', endDrag);
+  fab.addEventListener('click', () => {
+    if (dragged) { dragged = false; return; }
+    if (Date.now() - justOpened < 800) return;
+    openTerminal();
+  });
 
   const pingTimer = setInterval(() => {
     if (!state.isOpen || state.isUT) return;
@@ -477,11 +533,15 @@ function mount() {
   }, 3500);
 
   place(); applyThemeAndFont(); updateAlerts(); ensureWB(false);
-  pWin.addEventListener('resize', place);
-  window.addEventListener('pagehide', () => { cancelTuck(); clearInterval(pingTimer); pWin.removeEventListener('resize', place); $p('#ark-term-style, .ark-fab, #ark-term-mask', doc).remove(); });
+  topWin.addEventListener('resize', place);
+  window.addEventListener('pagehide', () => {
+    cancelTuck(); clearInterval(pingTimer); topWin.removeEventListener('resize', place);
+    ['ark-term-style', 'ark-term-fab', 'ark-term-mask'].forEach(id => doc.getElementById(id)?.remove());
+  });
 }
 
-$p(mount);
+if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', mount);
+else mount();
 
 if (typeof eventOn === 'function') {
   eventOn('mag_command_parsed', (v, c, msg) => {
