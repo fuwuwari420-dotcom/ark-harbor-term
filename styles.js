@@ -29,21 +29,30 @@ export const TERMINAL_CSS = `
 .ark-fab-badge.warn-only { background:#f59e0b; color:#000; }
 
 #ark-term-backdrop {
-  position:fixed; inset:0; background:rgba(0,0,0,.68); backdrop-filter:blur(3px);
-  z-index:9990; display:none; align-items:center; justify-content:center; padding:12px;
+  position:fixed !important; top:0 !important; left:0 !important; right:0 !important; bottom:0 !important;
+  width:100% !important; height:100vh !important; height:100dvh !important; margin:0 !important;
+  background:rgba(0,0,0,.68); backdrop-filter:blur(3px);
+  z-index:2147483000 !important; display:none; align-items:center; justify-content:center;
+  padding:14px; box-sizing:border-box !important;
 }
-#ark-term-backdrop.open { display:flex; }
+#ark-term-backdrop.open { display:flex !important; }
+#ark-term-backdrop.full { padding:0 !important; background:#050505; }
 
 #ark-term-shell {
   --ark-bg:#050505; --ark-txt:#a0a0a0; --ark-hi:#ffffff; --ark-dim:#555555;
   --ark-acc:#00f3ff; --ark-brd:#333333; --ark-tint:rgba(0,0,0,0.12);
   --ark-anc-bg:rgba(0,243,255,0.03); --ark-anc-bd:rgba(0,243,255,0.3);
-  width:100%; max-width:440px; height:min(86vh, 740px);
+  width:100%; max-width:440px; height:min(82dvh, 720px); max-height:100%;
   background:var(--ark-bg); color:var(--ark-txt);
   border:1px solid var(--ark-brd); border-top:3px solid var(--ark-acc);
   font-family:Consolas,Monaco,'PingFang SC','Microsoft YaHei',monospace;
   font-size:14px; display:flex; flex-direction:column; position:relative; overflow:hidden;
   box-shadow:0 20px 56px rgba(0,0,0,.78);
+}
+#ark-term-backdrop.full #ark-term-shell {
+  width:100% !important; max-width:100% !important; height:100% !important; max-height:100% !important;
+  border-left:none; border-right:none; border-bottom:none; box-shadow:none;
+  padding-top:env(safe-area-inset-top, 0px); padding-bottom:env(safe-area-inset-bottom, 0px);
 }
 #ark-term-shell * { box-sizing:border-box; }
 #ark-term-shell .ark-scan {
