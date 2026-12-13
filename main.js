@@ -15,7 +15,7 @@ try {
 const doc = topWin.document;
 
 const POS_KEY = 'ark_fab_pos_v1';
-const BOOT_KEY = 'ark_boot_day_v1';
+const BOOT_KEY = 'ark_boot_chat_day_v2';
 const W = 50, H = 50, EDGE = 45;
 const clamp = (v, a, b) => {
   const n = Number(v);
@@ -51,10 +51,10 @@ const FIX_CSS = `
 
 /* 中心弹窗：桌面和手机都保持独立窗口，不跟随全屏模式 */
 #ark-term-mask.center-mode #ark-term-shell {
-  width:min(500px, calc(100vw - 32px)) !important;
-  height:min(760px, calc(100dvh - 32px)) !important;
-  max-width:calc(100vw - 16px) !important;
-  max-height:calc(100dvh - 16px) !important;
+  width:min(450px, calc(90vw - 28px)) !important;
+  height:min(684px, calc(90dvh - 28px)) !important;
+  max-width:calc(90vw - 14px) !important;
+  max-height:calc(90dvh - 14px) !important;
   box-sizing:border-box !important;
 }
 
@@ -62,10 +62,10 @@ const FIX_CSS = `
 @media (max-width: 600px) and (orientation: portrait) {
   #ark-term-mask.center-mode { padding:12px !important; }
   #ark-term-mask.center-mode #ark-term-shell {
-    width:calc(100vw - 24px) !important;
-    height:min(760px, calc(100dvh - 48px)) !important;
-    max-width:calc(100vw - 24px) !important;
-    max-height:calc(100dvh - 24px) !important;
+    width:calc(90vw - 22px) !important;
+    height:min(684px, calc(90dvh - 43px)) !important;
+    max-width:calc(90vw - 22px) !important;
+    max-height:calc(90dvh - 22px) !important;
   }
 }
 
@@ -73,9 +73,9 @@ const FIX_CSS = `
 @media (max-height: 520px) and (orientation: landscape) {
   #ark-term-mask.center-mode { padding:8px !important; }
   #ark-term-mask.center-mode #ark-term-shell {
-    width:min(500px, calc(100vw - 32px)) !important;
-    height:calc(100dvh - 16px) !important;
-    max-height:calc(100dvh - 16px) !important;
+    width:min(450px, calc(90vw - 29px)) !important;
+    height:calc(90dvh - 14px) !important;
+    max-height:calc(90dvh - 14px) !important;
   }
 }
 
@@ -146,13 +146,13 @@ function readPos() {
     const x = Number(r?.x ?? r?.横);
     const y = Number(r?.y ?? r?.纵);
     if (Number.isFinite(x) && Number.isFinite(y)) {
-      return { x: clamp(x, 0, 1), y: clamp(y, 0.08, 0.9) };
+      return { x: clamp(x, 0, 1), y: clamp(y, 0, 1) };
     }
   } catch {}
   return { x: 1, y: 0.62 };
 }
 function savePos(pos) {
-  const clean = { x: clamp(pos.x, 0, 1), y: clamp(pos.y, 0.08, 0.9) };
+  const clean = { x: clamp(pos.x, 0, 1), y: clamp(pos.y, 0, 1) };
   try { topWin.localStorage.setItem(POS_KEY, JSON.stringify(clean)); } catch {}
   try { if (typeof updateVariablesWith === 'function') updateVariablesWith(v => { v.ark_fab_pos = clean; return v; }, { type: 'global' }); } catch {}
 }
@@ -198,7 +198,7 @@ function applyViewMode(mode) {
     return;
   }
 
-  sh.style.left = ''; sh.style.top = ''; sh.style.removeProperty('width'); sh.style.removeProperty('height');
+  sh.style.left = ''; sh.style.top = ''; sh.style.removeProperty('position'); sh.style.removeProperty('width'); sh.style.removeProperty('height');
   if (mode === 'full') mask.classList.add('full-mode');
   else mask.classList.add('center-mode');
 }
@@ -223,9 +223,17 @@ function skipBoot() {
 }
 function maybeRunDailyBoot(cfg) {
   const today = todayStr();
+  let chatId = '';
   try {
-    if (topWin.localStorage.getItem(BOOT_KEY) === today) return;
-    topWin.localStorage.setItem(BOOT_KEY, today);
+    const ctx = topWin.SillyTavern?.getContext?.();
+    chatId = String(ctx?.chatId || ctx?.groupId || '');
+  } catch {}
+
+  // 每个对话每天独立播放一次；无法取得对话 ID 时回退到当天全局一次。
+  const bootKey = `${BOOT_KEY}:${today}:${chatId || 'default'}`;
+  try {
+    if (topWin.localStorage.getItem(bootKey) === 'played') return;
+    topWin.localStorage.setItem(bootKey, 'played');
   } catch {}
   skipBoot();
   const ov = doc.getElementById('ark-boot-overlay');
@@ -414,7 +422,7 @@ function renderSettings(cfg) {
     <div class="ark-sec"><span>THEME // 配色方案 (${THEMES.length})</span><label class="ark-switch-lbl"><input type="checkbox" class="ark-switch" id="arkSyncChk" ${cfg.syncTheme ? 'checked' : ''} /><span>同步状态栏</span></label></div>
     <div style="margin-bottom:12px;">${renderThemeGroups(cfg.termThemeIdx, 'data-tidx')}</div>
     ${cfg.syncTheme ? '' : `<div class="ark-sec"><span>STATUS BAR // 状态栏独立配色</span></div><div>${renderThemeGroups(cfg.barThemeIdx, 'data-bidx')}</div>`}
-    <div style="margin-top:14px;text-align:right;font-size:.66em;color:var(--ark-dim);letter-spacing:1px;">PSB AGENT TERMINAL // ${TERM_VER}</div>`;
+`;
 }
 
 function renderAll() {
@@ -563,6 +571,71 @@ function mount() {
     sh.style.top = clamp(wd.t + e.clientY - wd.sy, 0, Math.max(0, vh - rc.height)) + 'px';
   });
   dBar?.addEventListener('pointerup', () => wd = null); dBar?.addEventListener('pointercancel', () => wd = null);
+
+  // 居中弹窗：拖动标题栏到四角之一，松手后收起到该角的悬浮球。
+  let centerDrag = null;
+  const centerDragThreshold = 7;
+  const cornerThreshold = 54;
+  dBar?.addEventListener('pointerdown', e => {
+    if (loadCfg().viewMode !== 'center' || e.target.closest('button')) return;
+    const rc = sh.getBoundingClientRect();
+    const vp = getViewport();
+    centerDrag = {
+      pointerId: e.pointerId,
+      sx: e.clientX,
+      sy: e.clientY,
+      left: rc.left - vp.left,
+      top: rc.top - vp.top,
+      moved: false
+    };
+    try { dBar.setPointerCapture(e.pointerId); } catch {}
+  });
+  dBar?.addEventListener('pointermove', e => {
+    if (!centerDrag || centerDrag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - centerDrag.sx;
+    const dy = e.clientY - centerDrag.sy;
+    if (!centerDrag.moved && Math.hypot(dx, dy) < centerDragThreshold) return;
+    centerDrag.moved = true;
+    const vp = getViewport();
+    const rc = sh.getBoundingClientRect();
+    const maxLeft = Math.max(0, vp.vw - rc.width);
+    const maxTop = Math.max(0, vp.vh - rc.height);
+    sh.style.setProperty('position', 'absolute', 'important');
+    sh.style.setProperty('left', clamp(centerDrag.left + dx, 0, maxLeft) + 'px', 'important');
+    sh.style.setProperty('top', clamp(centerDrag.top + dy, 0, maxTop) + 'px', 'important');
+  });
+  const finishCenterDrag = e => {
+    if (!centerDrag || centerDrag.pointerId !== e.pointerId) return;
+    const drag = centerDrag;
+    centerDrag = null;
+    try { dBar.releasePointerCapture(e.pointerId); } catch {}
+    if (!drag.moved) return;
+
+    const vp = getViewport();
+    const rc = sh.getBoundingClientRect();
+    const nearLeft = rc.left - vp.left <= cornerThreshold;
+    const nearRight = vp.left + vp.vw - rc.right <= cornerThreshold;
+    const nearTop = rc.top - vp.top <= cornerThreshold;
+    const nearBottom = vp.top + vp.vh - rc.bottom <= cornerThreshold;
+
+    let corner = null;
+    if (nearTop && nearLeft) corner = 'top-left';
+    else if (nearTop && nearRight) corner = 'top-right';
+    else if (nearBottom && nearLeft) corner = 'bottom-left';
+    else if (nearBottom && nearRight) corner = 'bottom-right';
+    if (!corner) return;
+
+    const { maxW, maxH } = getBounds();
+    const x = corner.endsWith('left') ? 0 : maxW;
+    const y = corner.startsWith('top') ? 16 : Math.max(16, maxH - 16);
+    applyBallPos(x, y, true);
+    savePos({ x: curLeft / Math.max(maxW, 1), y: curTop / Math.max(maxH, 1) });
+    closeTerminal();
+    fab.setAttribute('data-tucked', '1');
+  };
+  dBar?.addEventListener('pointerup', finishCenterDrag);
+  dBar?.addEventListener('pointercancel', finishCenterDrag);
+
   grip?.addEventListener('pointerdown', e => {
     if (loadCfg().viewMode !== 'float') return;
     const rc = sh.getBoundingClientRect(); wr = { sx: e.clientX, sy: e.clientY, w: rc.width, h: rc.height };
@@ -582,7 +655,7 @@ function mount() {
   });
   grip?.addEventListener('pointerup', () => wr = null); grip?.addEventListener('pointercancel', () => wr = null);
 
-  // 悬浮球：拖到边上松手立刻收成半圆；平时唤醒后 15 秒无操作自动收成半圆
+  // 悬浮球：拖到边上松手立刻收成半圆；平时唤醒后按计时器自动收起
   let curLeft = 0, curTop = 220, tuckTimer = null;
   function getBounds() {
     const { vw, vh } = getViewport();
