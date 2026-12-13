@@ -28,29 +28,37 @@ export const TERMINAL_CSS = `
 .ark-fab[data-edge="right"] .ark-fab-badge { right:auto; left:-2px; }
 .ark-fab-badge.warn-only { background:#f59e0b; color:#000; }
 
-#ark-term-backdrop {
-  position:fixed !important; top:0 !important; left:0 !important; right:0 !important; bottom:0 !important;
-  width:100% !important; height:100vh !important; height:100dvh !important; margin:0 !important;
-  background:rgba(0,0,0,.68); backdrop-filter:blur(3px);
-  z-index:2147483000 !important; display:none; align-items:center; justify-content:center;
-  padding:14px; box-sizing:border-box !important;
+dialog#ark-term-dlg:not([open]) { display:none !important; }
+dialog#ark-term-dlg[open] {
+  display:block !important;
+  position:fixed !important; inset:0 !important; margin:auto !important; padding:0 !important;
+  border:none !important; background:transparent !important; color:inherit;
+  width:min(calc(100vw - 24px), 440px) !important;
+  height:min(82dvh, 720px) !important;
+  max-width:calc(100vw - 24px) !important;
+  max-height:calc(100dvh - 24px) !important;
+  overflow:visible !important; box-sizing:border-box !important;
 }
-#ark-term-backdrop.open { display:flex !important; }
-#ark-term-backdrop.full { padding:0 !important; background:#050505; }
+dialog#ark-term-dlg::backdrop { background:rgba(0,0,0,.68); backdrop-filter:blur(3px); }
+dialog#ark-term-dlg.full[open] {
+  width:100vw !important; height:100dvh !important;
+  max-width:100vw !important; max-height:100dvh !important;
+  margin:0 !important;
+}
+dialog#ark-term-dlg.full::backdrop { background:#050505; }
 
 #ark-term-shell {
   --ark-bg:#050505; --ark-txt:#a0a0a0; --ark-hi:#ffffff; --ark-dim:#555555;
   --ark-acc:#00f3ff; --ark-brd:#333333; --ark-tint:rgba(0,0,0,0.12);
   --ark-anc-bg:rgba(0,243,255,0.03); --ark-anc-bd:rgba(0,243,255,0.3);
-  width:100%; max-width:440px; height:min(82dvh, 720px); max-height:100%;
+  width:100%; height:100%;
   background:var(--ark-bg); color:var(--ark-txt);
   border:1px solid var(--ark-brd); border-top:3px solid var(--ark-acc);
   font-family:Consolas,Monaco,'PingFang SC','Microsoft YaHei',monospace;
   font-size:14px; display:flex; flex-direction:column; position:relative; overflow:hidden;
   box-shadow:0 20px 56px rgba(0,0,0,.78);
 }
-#ark-term-backdrop.full #ark-term-shell {
-  width:100% !important; max-width:100% !important; height:100% !important; max-height:100% !important;
+dialog#ark-term-dlg.full #ark-term-shell {
   border-left:none; border-right:none; border-bottom:none; box-shadow:none;
   padding-top:env(safe-area-inset-top, 0px); padding-bottom:env(safe-area-inset-bottom, 0px);
 }
@@ -64,7 +72,7 @@ export const TERMINAL_CSS = `
   position:relative; z-index:3; display:flex; align-items:center; justify-content:space-between;
   padding:8px 12px; border-bottom:1px solid var(--ark-brd); background:var(--ark-anc-bg); font-size:.75em;
 }
-.ark-t-top-title { color:var(--ark-dim); letter-spacing:1.4px; text-transform:uppercase; }
+.ark-t-top-title { color:var(--ark-dim); letter-spacing:1.2px; text-transform:uppercase; }
 .ark-t-top-acts { display:flex; align-items:center; gap:6px; }
 .ark-t-iconbtn {
   background:transparent; border:1px solid var(--ark-brd); color:var(--ark-txt);
