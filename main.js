@@ -367,15 +367,21 @@ async function openTerminal() {
       const originY = br.top + br.height / 2 - sr.top;
       mask.classList.add('ark-opening');
       shell.style.transformOrigin = `${originX}px ${originY}px`;
-      shell.style.transition = 'none';
-      shell.style.transform = 'scale(0.08)';
-      shell.style.opacity = '0.55';
+      // float-mode 的角落预览 CSS 使用 !important；开启动画也必须用 important，
+      // 否则普通内联 transition 会被样式表覆盖，导致初始状态无法正确建立。
+      shell.style.setProperty('transition', 'none', 'important');
+      shell.style.setProperty('transform', 'scale(0.08)', 'important');
+      shell.style.setProperty('opacity', '0.55', 'important');
       // 先提交角落起始状态，再在下一帧展开，避免首帧闪出完整居中面板。
       void shell.offsetWidth;
       topWin.requestAnimationFrame(() => {
-        shell.style.transition = 'transform 340ms cubic-bezier(.2,.75,.25,1), opacity 240ms ease';
-        shell.style.transform = 'scale(1)';
-        shell.style.opacity = '1';
+        shell.style.setProperty(
+          'transition',
+          'transform 340ms cubic-bezier(.2,.75,.25,1), opacity 240ms ease',
+          'important'
+        );
+        shell.style.setProperty('transform', 'scale(1)', 'important');
+        shell.style.setProperty('opacity', '1', 'important');
       });
       const finish = () => {
         shell.style.removeProperty('transform');
