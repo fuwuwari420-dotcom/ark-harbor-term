@@ -1,0 +1,281 @@
+import { pWin } from './themes.js';
+
+export const META_MARK = '$__META_EXTENSIBLE__$';
+export const FEED_MAX = 15;
+export const CHANNELS = ['内网通报', '官方公告', '新闻电台', '同城招聘', '街区论坛', '暗网悬赏'];
+const TIME_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
+
+export function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+export function itemKey(it) {
+  return String(it['渠道'] || '') + '::' + String(it['标题'] || '');
+}
+
+export function popToast(type, msg) {
+  const t = pWin.toastr || window.toastr;
+  if (t && typeof t[type] === 'function') {
+    t[type](msg, '特勤处终端', { timeOut: 7000, positionClass: 'toast-top-right' });
+  }
+}
+
+export function readChatMeta() {
+  try {
+    if (typeof getVariables === 'function') {
+      const cv = getVariables({ type: 'chat' }) || {};
+      return {
+        pins: Array.isArray(cv.$ark_feed_pins) ? cv.$ark_feed_pins.slice() : [],
+        archive: Array.isArray(cv.$ark_feed_archive) ? cv.$ark_feed_archive.slice() : [],
+        times: (cv.$ark_feed_times && typeof cv.$ark_feed_times === 'object') ? { ...cv.$ark_feed_times } : {}
+      };
+    }
+  } catch {}
+  return { pins: [], archive: [], times: {} };
+}
+
+export function writeChatMeta(meta) {
+  try {
+    if (typeof insertOrAssignVariables === 'function') {
+      insertOrAssignVariables({
+        $ark_feed_pins: meta.pins,
+        $ark_feed_archive: meta.archive,
+        $ark_feed_times: meta.times
+      }, { type: 'chat' });
+    } else if (typeof getVariables === 'function' && typeof replaceVariables === 'function') {
+      const cv = getVariables({ type: 'chat' }) || {};
+      cv.$ark_feed_pins = meta.pins;
+      cv.$ark_feed_archive = meta.archive;
+      cv.$ark_feed_times = meta.times;
+      replaceVariables(cv, { type: 'chat' });
+    }
+  } catch (e) { console.warn('[特勤处终端] 归档写入失败:', e); }
+}
+
+export function getLatestStatData() {
+  try {
+    if (typeof getLastMessageId === 'function' && typeof getVariables === 'function') {
+      const lastId = getLastMessageId();
+      for (let i = lastId; i >= Math.max(0, lastId - 3); i--) {
+        const v = getVariables({ type: 'message', message_id: i });
+        if (v && v.stat_data) return { stat: v.stat_data, msgId: i, fullVars: v };
+      }
+    }
+    if (typeof getAllVariables === 'function') {
+      const all = getAllVariables();
+      if (all && all.stat_data) return { stat: all.stat_data, msgId: null, fullVars: all };
+    }
+  } catch {}
+  return { stat: null, msgId: null, fullVars: null };
+}
+
+export function getLatestHeaderInfo() {
+  let fallbackName = 'AGENT';
+  try {
+    const subFn = window.substituteMacros || window.substitudeMacros;
+    if (typeof subFn === 'function') {
+      const u = subFn('{{user}}');
+      if (u && u !== '{{user}}') fallbackName = u;
+    }
+  } catch {}
+  const info = { name: fallbackName, role: '特勤处干员', ctx: '暂无实时态势快照。' };
+  try {
+    if (typeof getChatMessages === 'function') {
+      const lastId = typeof getLastMessageId === 'function' ? getLastMessageId() : 0;
+      const msgs = getChatMessages(Math.max(0, lastId - 5) + '-' + lastId) || [];
+      const re = /<status_ark>\s*\[\[ID=([^\s\|\]]+)[ \t]*([^\|]*?)\s*\|(?:[\s\S]*?CTX=|\s*)([\s\S]*?)\]\]/i;
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        const m = (msgs[i]?.message || '').match(re);
+        if (m) {
+          info.name = (m[1] || fallbackName).trim();
+          info.role = (m[2] || '特勤处干员').trim();
+          info.ctx = (m[3] || '').trim() || info.ctx;
+          break;
+        }
+      }
+    }
+  } catch {}
+  return info;
+}
+
+export function syncAndTrimFeed() {
+  const latest = getLatestStatData();
+  if (!latest.stat || !Array.isArray(latest.stat['资讯'])) return;
+  const curTime = String(latest.stat['时间'] || '');
+  const rawFeed = latest.stat['资讯'].filter(x => x && typeof x === 'object' && x['标题']);
+  const meta = readChatMeta();
+  let dirty = false;
+
+  rawFeed.forEach(it => {
+    const k = itemKey(it);
+    if (!meta.times[k] && curTime) { meta.times[k] = curTime; dirty = true; }
+  });
+
+  if (rawFeed.length > FEED_MAX && latest.msgId !== null && typeof replaceVariables === 'function') {
+    const pinSet = new Set(meta.pins);
+    const kept = rawFeed.slice();
+    const moved = [];
+    while (kept.length > FEED_MAX) {
+      const dropIdx = kept.findIndex(it => !pinSet.has(itemKey(it)));
+      if (dropIdx === -1) break;
+      const removed = kept.splice(dropIdx, 1)[0];
+      moved.push({ 时间: meta.times[itemKey(removed)] || curTime, ...removed });
+    }
+    if (moved.length) {
+      const exist = new Set(meta.archive.map(itemKey));
+      moved.forEach(it => { if (!exist.has(itemKey(it))) { meta.archive.unshift(it); exist.add(itemKey(it)); } });
+      dirty = true;
+      try {
+        const newVars = { ...latest.fullVars, stat_data: { ...latest.stat, 资讯: kept } };
+        replaceVariables(newVars, { type: 'message', message_id: latest.msgId });
+      } catch (e) { console.warn('[特勤处终端] 自动滚存失败:', e); }
+    }
+  }
+  if (dirty) writeChatMeta(meta);
+}
+
+const getOrder = e => (typeof e?.position?.order === 'number' ? e.position.order : (e?.order ?? e?.insertion_order ?? -1));
+const isEnabled = e => (e?.enabled !== undefined ? !!e.enabled : !e?.disable);
+
+export async function loadWorldbookData() {
+  const res = { roster: [], staticFeed: [] };
+  if (typeof getCharWorldbookNames !== 'function' || typeof getWorldbook !== 'function') return res;
+  try {
+    const namesObj = getCharWorldbookNames('current');
+    const wbNames = typeof namesObj === 'string'
+      ? [namesObj]
+      : [namesObj?.primary, ...(Array.isArray(namesObj?.additional) ? namesObj.additional : [])].filter(Boolean);
+
+    let entries = [];
+    for (const n of wbNames) {
+      const list = await getWorldbook(n);
+      if (Array.isArray(list)) entries = entries.concat(list);
+    }
+
+    let startOrd = 90, endOrd = 110;
+    entries.forEach(e => {
+      const c = String(e.content || '');
+      if (c.includes('<bio:主要角色>')) startOrd = getOrder(e);
+      if (c.includes('</bio:主要角色>')) endOrd = getOrder(e);
+    });
+
+    entries.forEach(e => {
+      const nm = String(e.name || e.comment || '');
+      const content = String(e.content || '');
+      const ord = getOrder(e);
+
+      if (isEnabled(e) && ((ord > startOrd && ord < endOrd) || nm.startsWith('主要角色-'))) {
+        const em = content.match(/<entry\s+name=["']([^"']+)["']>/i);
+        const charName = em ? em[1].trim() : nm.replace(/^主要角色-/, '').trim();
+        if (charName) {
+          let badge = (content.match(/警号\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim() || '';
+          if (!badge || badge === '无' || badge.startsWith('（') || badge.startsWith('(')) badge = '';
+          const role = (content.match(/队内定位\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim()
+            || (content.match(/身份\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim() || '未登记定位';
+          res.roster.push({ name: charName, badge, role, order: ord });
+        }
+      }
+
+      if (nm.includes('赤港资讯库')) {
+        content.split(/^---+$/m).forEach(b => {
+          const t = b.trim();
+          if (!t) return;
+          const ch = (t.match(/渠道\s*[:：]\s*([^\r\n]+)/) || [])[1];
+          const mo = (t.match(/月份\s*[:：]\s*([^\r\n]+)/) || [])[1];
+          const di = (t.match(/区块\s*[:：]\s*([^\r\n]+)/) || [])[1];
+          const ti = (t.match(/标题\s*[:：]\s*([^\r\n]+)/) || [])[1];
+          const co = (t.match(/内容\s*[:：]\s*([\s\S]+)/) || [])[1];
+          if (ch && ti && co) {
+            res.staticFeed.push({
+              渠道: ch.trim(), 月份: (mo || '全年').trim(), 区块: (di || '全城').trim(),
+              标题: ti.trim(), 内容: co.trim(), isStatic: true
+            });
+          }
+        });
+      }
+    });
+    res.roster.sort((a, b) => a.order - b.order);
+  } catch (e) { console.warn('[特勤处终端] 读取世界书失败:', e); }
+  return res;
+}
+
+export function matchMonth(rule, m) {
+  if (!rule || rule === '全年' || !m) return true;
+  if (rule.includes('-')) {
+    const [a, b] = rule.split('-').map(x => parseInt(x, 10));
+    if (!isNaN(a) && !isNaN(b)) return a <= b ? (m >= a && m <= b) : (m >= a || m <= b);
+  }
+  return rule.split(/[,，、\s]+/).map(x => parseInt(x, 10)).includes(m);
+}
+
+export function extractDistrict(loc) {
+  const s = String(loc || '');
+  if (s.includes('北立区') || s.includes('新区')) return '北立区';
+  const m = s.match(/([A-E])区/i);
+  return m ? (m[1].toUpperCase() + '区') : '';
+}
+
+export function auditMessage(msg) {
+  const out = [];
+  if (!msg) return out;
+  const add = (level, title, path, reason, fix, promptHint) => out.push({ level, title, path, reason, fix, promptHint });
+
+  if (/<status_ark>[\s\S]*?<OBJ>[\s\S]*?<\/status_ark>/i.test(msg)) {
+    add('warn', '状态栏残留旧版 <OBJ>', '<status_ark>', '顶部多输出了旧版 <OBJ>，略微浪费 Token。',
+      '一般不影响显示，可提醒 AI 顶部只需输出 [[ID=... | CTX=...]]。', '顶部 <status_ark> 只输出 [[ID=... | CTX=...]]，不要写 <OBJ>。');
+  }
+  const pm = msg.match(/<JSONPatch>([\s\S]*?)<\/JSONPatch>/i);
+  if (!pm) return out;
+  let patch;
+  try { patch = JSON.parse(pm[1]); if (!Array.isArray(patch)) throw 0; }
+  catch {
+    add('error', 'JSONPatch 解析失败', '<JSONPatch>', '语法错误（多尾逗号、漏引号或括号未闭合），本轮变量未更新。',
+      '建议重 Roll，或编辑末尾 <JSONPatch> 修好语法后点“重新处理变量”。', '上一轮 <JSONPatch> JSON 语法有误，请按标准 JSON 数组重新输出。');
+    return out;
+  }
+
+  let lastRank = 0, orderWarned = false;
+  const rankMap = { add: 1, replace: 2, remove: 3 };
+  patch.forEach((c, i) => {
+    if (!c || typeof c !== 'object' || typeof c.op !== 'string' || typeof c.path !== 'string') {
+      return add('error', '指令结构不合法', '#' + i, '缺少 op 或 path。', '修正该条目或重 Roll。', 'JSONPatch 每项必须包含 op 与 path。');
+    }
+    const { op, path, value: v } = c;
+    const r = rankMap[op] || 2;
+    if (r < lastRank && !orderWarned) {
+      orderWarned = true;
+      add('warn', 'Patch 顺序不规范', path, '未遵循先 add、后 replace、最后 remove 的顺序。',
+        '若同数组同时增删可能删错索引，请核对任务项。', 'JSONPatch 请严格按先 add、后 replace、最后 remove 排序。');
+    }
+    lastRank = Math.max(lastRank, r);
+
+    if (path === '/时间' && !TIME_RE.test(v || '')) {
+      add('warn', '时间格式未补零', '/时间', `当前为 "${v}"，不符合 YYYY-MM-DD HH:mm。`,
+        '建议手动改为补零格式（如 2087-06-14 01:18）。', '/时间 必须严格补零为 YYYY-MM-DD HH:mm。');
+    }
+    if (path === '/在场人员' && (!Array.isArray(v) || v.some(x => typeof x !== 'string'))) {
+      add('warn', '在场人员格式错误', '/在场人员', '应为纯字符串数组。', '改为 ["姓名"]，独处写 []。', '/在场人员 必须为纯字符串数组。');
+    }
+    if (op === 'add' && path.endsWith('/物证与线索/-') && (!v || typeof v['物证名'] !== 'string' || typeof v['发现地点'] !== 'string' || typeof v['状态'] !== 'string')) {
+      add('error', '新增物证缺字段', path, '缺少 物证名、发现地点 或 状态。', '在末尾 JSONPatch 补全三字段或让 AI 补写。', '新增物证必须含 物证名、发现地点、状态 三字段。');
+    }
+    if (op === 'add' && path.endsWith('/task_list/-') && (!v || typeof v.task !== 'string' || !Array.isArray(v.items))) {
+      add('error', '新增阶段结构不全', path, '缺少 task 名称或 items 数组。', '补全 task 与 items 结构或重 Roll。', '新增阶段必须含 task 和 items 数组。');
+    }
+    if (op === 'add' && path.endsWith('/items/-') && (!v || typeof v['目标地点'] !== 'string' || typeof v['行动内容'] !== 'string')) {
+      add('error', '新增行动缺字段', path, '缺少 目标地点 或 行动内容。', '补全字段，否则折叠任务栏不显示。', '新增行动必须含 目标地点 与 行动内容。');
+    }
+    if (op === 'add' && (path === '/资讯/-' || path === '/资讯')) {
+      if (!v || typeof v['渠道'] !== 'string' || typeof v['标题'] !== 'string' || typeof v['内容'] !== 'string') {
+        add('error', '新增资讯缺字段', path, '缺少 渠道、标题 或 内容。', '补全三字段，否则终端将忽略该条。', '新增 /资讯/- 必须含 渠道、标题、内容 三字段。');
+      } else if (!CHANNELS.includes(v['渠道'])) {
+        add('warn', '资讯渠道不在白名单', path, `未知渠道 "${v['渠道']}"。`, `合法渠道：${CHANNELS.join(' / ')}。`, `/资讯 渠道仅限：${CHANNELS.join('、')}。`);
+      }
+    }
+    if (op === 'remove' && path.startsWith('/资讯/')) {
+      add('warn', 'AI 手动删除了旧资讯', path, '超限自动归档由前端接管，AI 不应 remove /资讯。', '可提醒 AI 勿删除 /资讯。', '严禁对 /资讯 使用 remove。');
+    }
+  });
+  return out;
+}
