@@ -15,6 +15,7 @@ try {
 const doc = topWin.document;
 
 const POS_KEY = 'ark_fab_pos_v1';
+const FLOAT_SIZE_KEY = 'ark_term_float_size_v1';
 const BOOT_KEY = 'ark_boot_chat_day_v2';
 const W = 50, H = 50, EDGE = 50;
 const clamp = (v, a, b) => {
@@ -157,6 +158,19 @@ function savePos(pos) {
   try { if (typeof updateVariablesWith === 'function') updateVariablesWith(v => { v.ark_fab_pos = clean; return v; }, { type: 'global' }); } catch {}
 }
 
+function readFloatSize() {
+  try {
+    const size = JSON.parse(topWin.localStorage.getItem(FLOAT_SIZE_KEY) || '{}');
+    const width = Number(size?.width), height = Number(size?.height);
+    if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) return { width, height };
+  } catch {}
+  return null;
+}
+function saveFloatSize(width, height) {
+  if (!(Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0)) return;
+  try { topWin.localStorage.setItem(FLOAT_SIZE_KEY, JSON.stringify({ width, height })); } catch {}
+}
+
 function applyThemeAndFont() {
   const cfg = loadCfg();
   const idx = clamp(Number(cfg.termThemeIdx) || 0, 0, THEMES.length - 1);
@@ -188,9 +202,14 @@ function applyViewMode(mode, anchorRect = null) {
     const maxW = Math.max(1, vw - 16), maxH = Math.max(1, vh - 16);
     const minW = Math.min(vw * 0.45, maxW), minH = Math.min(vh * 0.45, maxH);
     const rect = sh.getBoundingClientRect();
-    const hadSize = Number.parseFloat(sh.style.width) > 0 && Number.parseFloat(sh.style.height) > 0;
-    const w = clamp(hadSize ? rect.width : Math.min(400, maxW), minW, maxW);
-    const h = clamp(hadSize ? rect.height : Math.min(560, maxH), minH, maxH);
+    const savedSize = readFloatSize();
+    const inlineW = Number.parseFloat(sh.style.width);
+    const inlineH = Number.parseFloat(sh.style.height);
+    const rememberedW = savedSize?.width || (inlineW > 0 ? inlineW : rect.width);
+    const rememberedH = savedSize?.height || (inlineH > 0 ? inlineH : rect.height);
+    const w = clamp(rememberedW > 0 ? rememberedW : Math.min(400, maxW), minW, maxW);
+    const h = clamp(rememberedH > 0 ? rememberedH : Math.min(560, maxH), minH, maxH);
+    saveFloatSize(w, h);
     sh.style.setProperty('min-width', minW + 'px', 'important');
     sh.style.setProperty('min-height', minH + 'px', 'important');
     sh.style.setProperty('max-width', maxW + 'px', 'important');
@@ -327,6 +346,12 @@ async function openTerminal() {
   maybeRunDailyBoot(cfg);
 }
 function closeTerminal() {
+  const cfg = loadCfg();
+  if (cfg.viewMode === 'float') {
+    const shell = doc.getElementById('ark-term-shell');
+    const rect = shell?.getBoundingClientRect();
+    if (rect?.width > 0 && rect?.height > 0) saveFloatSize(rect.width, rect.height);
+  }
   state.isOpen = false; skipBoot();
   doc.getElementById('ark-term-mask')?.classList.remove('open');
   state._scheduleTuck?.(10000);
@@ -609,7 +634,6 @@ function mount() {
 
   const sh = doc.getElementById('ark-term-shell'), dBar = doc.getElementById('arkDragBar'), grip = doc.getElementById('ark-resize-grip');
   let wd = null, wr = null;
-  const floatCornerThreshold = 54;
   dBar?.addEventListener('pointerdown', e => {
     if (loadCfg().viewMode !== 'float' || e.target.closest('button')) return;
     const rc = sh.getBoundingClientRect();
@@ -632,31 +656,8 @@ function mount() {
     try { dBar.releasePointerCapture(e.pointerId); } catch {}
     if (!drag.moved || e.type !== 'pointerup' || loadCfg().viewMode !== 'float') return;
 
-    const vp = getViewport();
-    const rc = sh.getBoundingClientRect();
-    const leftGap = rc.left - vp.left;
-    const rightGap = vp.left + vp.vw - rc.right;
-    const topGap = rc.top - vp.top;
-    const bottomGap = vp.top + vp.vh - rc.bottom;
-    const nearLeft = leftGap <= floatCornerThreshold;
-    const nearRight = rightGap <= floatCornerThreshold;
-    const nearTop = topGap <= floatCornerThreshold;
-    const nearBottom = bottomGap <= floatCornerThreshold;
-
-    let corner = null;
-    if (nearTop && nearLeft) corner = 'top-left';
-    else if (nearTop && nearRight) corner = 'top-right';
-    else if (nearBottom && nearLeft) corner = 'bottom-left';
-    else if (nearBottom && nearRight) corner = 'bottom-right';
-    if (!corner) return;
-
-    const { maxW, maxH } = getBounds();
-    const x = corner.endsWith('left') ? 0 : maxW;
-    const y = corner.startsWith('top') ? 16 : Math.max(16, maxH - 16);
-    applyBallPos(x, y, true);
-    savePos({ x: curLeft / Math.max(maxW, 1), y: curTop / Math.max(maxH, 1) });
-    closeTerminal();
-    fab.setAttribute('data-tucked', '1');
+    // 浮窗拖到角落只改变浮窗本身的位置；不再联动移动悬浮球或自动关闭。
+    return;
   };
   dBar?.addEventListener('pointerup', finishFloatDrag);
   dBar?.addEventListener('pointercancel', e => { if (wd?.pointerId === e.pointerId) wd = null; });
@@ -686,9 +687,16 @@ function mount() {
     sh.style.setProperty('width', clamp(wr.w + e.clientX - wr.sx, minW, availableW) + 'px', 'important');
     sh.style.setProperty('height', clamp(wr.h + e.clientY - wr.sy, minH, availableH) + 'px', 'important');
   });
-  grip?.addEventListener('pointerup', () => wr = null); grip?.addEventListener('pointercancel', () => wr = null);
+  const finishFloatResize = () => {
+    if (!wr) return;
+    const rect = sh.getBoundingClientRect();
+    saveFloatSize(rect.width, rect.height);
+    wr = null;
+  };
+  grip?.addEventListener('pointerup', finishFloatResize);
+  grip?.addEventListener('pointercancel', finishFloatResize);
 
-  // 悬浮球：拖到边上松手立刻收成半圆；平时唤醒后 15 秒无操作自动收成半圆
+  // 悬浮球：位置独立保存；收起弹窗不会改变悬浮球位置
   let curLeft = 0, curTop = 220, tuckTimer = null;
   function getBounds() {
     const { vw, vh } = getViewport();
