@@ -189,8 +189,9 @@ export const TERMINAL_CSS = `
   margin:11px 0 !important; padding:0 !important; border:none !important; outline:none !important; cursor:pointer !important;
   background:linear-gradient(to right, var(--ark-sys, var(--ark-acc)) 0%, var(--ark-sys, var(--ark-acc)) var(--pct, 50%), var(--ark-brd) var(--pct, 50%), var(--ark-brd) 100%) !important;
 }
-#ark-term-shell input[type="range"].ark-range::-webkit-slider-thumb { -webkit-appearance:none !important; appearance:none !important; width:5px !important; height:13px !important; background:var(--ark-sys, var(--ark-acc)) !important; border:none !important; box-shadow:none !important; cursor:pointer !important; }
-#ark-term-shell input[type="range"].ark-range::-moz-range-thumb { width:5px !important; height:13px !important; background:var(--ark-sys, var(--ark-acc)) !important; border:none !important; box-shadow:none !important; cursor:pointer !important; }
+#ark-term-shell input[type="range"].ark-range::-webkit-slider-thumb { -webkit-appearance:none !important; appearance:none !important; width:5px !important; height:13px !important; background:var(--ark-sys, var(--ark-acc)) !important; border:none !important; border-radius: 0 !important; box-shadow:none !important; cursor:pointer !important; }
+#ark-term-shell input[type="range"].ark-range::-moz-range-thumb { width:5px !important; height:13px !important; background:var(--ark-sys, var(--ark-acc)) !important; border:none !important; box-shadow:none !important; cursor:pointer !important; border-radius: 0 !important; }
+
 
 .ark-switch-lbl { display:inline-flex; align-items:center; gap:7px; cursor:pointer; color:var(--ark-txt); font-size:.92em; user-select:none; }
 #ark-term-shell input[type="checkbox"].ark-switch { -webkit-appearance:none !important; appearance:none !important; width:28px !important; height:14px !important; margin:0 !important; padding:0 !important; border:1px solid var(--ark-brd) !important; background:transparent !important; position:relative !important; cursor:pointer !important; }
