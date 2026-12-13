@@ -104,24 +104,25 @@ const FIX_CSS = `
   border-radius:0 !important; box-sizing:border-box !important;
 }
 
-/* 角落预览使用统一的过渡属性：进入和拖离时都平滑缩放。 */
+/* 角落预览：使用固定支点和更柔和的缓动，避免进出感应区时出现顿挫。 */
 #ark-term-mask.float-mode #ark-term-shell {
-  transition:transform .22s cubic-bezier(.2, .72, .25, 1) !important;
+  transition:transform .28s cubic-bezier(.22, 1, .36, 1) !important;
+  will-change:transform;
 }
 #ark-term-shell.ark-corner-preview {
   transform:scale(.82) !important;
   transform-origin:var(--ark-tuck-origin, right top) !important;
 }
 /* 松手后从预览的 82% 直接继续收紧，不先恢复到 100%。 */
-#ark-term-shell.ark-corner-tucking {
+#ark-term-mask.float-mode #ark-term-shell.ark-corner-tucking {
   transform:translate(var(--ark-tuck-x, 0), var(--ark-tuck-y, 0)) scale(.66) !important;
   transform-origin:var(--ark-tuck-origin, right top) !important;
   opacity:.96 !important;
   filter:brightness(1.08) saturate(1.05) !important;
   transition:
-    transform .22s cubic-bezier(.35, 0, .2, 1),
-    opacity .14s linear,
-    filter .18s ease-out !important;
+    transform .26s cubic-bezier(.35, 0, .2, 1),
+    opacity .16s linear,
+    filter .2s ease-out !important;
   pointer-events:none !important;
 }
 
@@ -690,8 +691,11 @@ function mount() {
   let wd = null, wr = null;
   dBar?.addEventListener('pointerdown', e => {
     if (loadCfg().viewMode !== 'float' || e.target.closest('button')) return;
-    const rc = sh.getBoundingClientRect();
-    wd = { pointerId: e.pointerId, sx: e.clientX, sy: e.clientY, l: rc.left, t: rc.top, moved: false };
+    // 拖动位置使用面板在遮罩内的布局坐标，不读取可能已缩放的视觉边界。
+    wd = {
+      pointerId: e.pointerId, sx: e.clientX, sy: e.clientY,
+      l: sh.offsetLeft, t: sh.offsetTop, moved: false, previewingCorner: false
+    };
     try { dBar.setPointerCapture(e.pointerId); } catch {}
   });
   dBar?.addEventListener('pointermove', e => {
@@ -699,28 +703,35 @@ function mount() {
     const dx = e.clientX - wd.sx, dy = e.clientY - wd.sy;
     if (Math.hypot(dx, dy) > 3) wd.moved = true;
     const { vw, vh } = getViewport();
-    const rc = sh.getBoundingClientRect();
-    // 使用布局尺寸计算拖动边界，避免预览缩放后误把视觉尺寸当成真实尺寸。
-    const layoutW = sh.offsetWidth || rc.width;
-    const layoutH = sh.offsetHeight || rc.height;
+    const layoutW = sh.offsetWidth;
+    const layoutH = sh.offsetHeight;
     sh.style.left = clamp(wd.l + dx, 0, Math.max(0, vw - layoutW)) + 'px';
     sh.style.top = clamp(wd.t + dy, 0, Math.max(0, vh - layoutH)) + 'px';
 
-    // 拖动过程中实时判断是否进入角落吸附区；进入就预览缩小，拖出来立即复原。
-    const movedRect = sh.getBoundingClientRect();
-    const vp = getViewport();
-    const nearLeft = movedRect.left - vp.left <= 40;
-    const nearRight = vp.left + vp.vw - movedRect.right <= 40;
-    const nearTop = movedRect.top - vp.top <= 40;
-    const nearBottom = vp.top + vp.vh - movedRect.bottom <= 40;
+    // 只用未缩放的布局边界判断感应区，避免 scale(.82) 反过来改变触发条件。
+    const left = sh.offsetLeft;
+    const top = sh.offsetTop;
+    const rightGap = vw - left - layoutW;
+    const bottomGap = vh - top - layoutH;
+    const enter = 40;
+    const leave = 56; // 退出阈值略大于进入阈值，形成缓冲带，防止边界反复触发。
+    const threshold = wd.previewingCorner ? leave : enter;
+    const nearLeft = left <= threshold;
+    const nearRight = rightGap <= threshold;
+    const nearTop = top <= threshold;
+    const nearBottom = bottomGap <= threshold;
     const atCorner = (nearTop || nearBottom) && (nearLeft || nearRight);
-    if (atCorner) {
+
+    if (atCorner && !wd.previewingCorner) {
+      // 只在首次进入时设定缩放支点；预览期间保持不变，避免支点切换造成视觉跳动。
       const originX = nearLeft ? 'left' : 'right';
       const originY = nearTop ? 'top' : 'bottom';
       sh.style.setProperty('--ark-tuck-origin', `${originX} ${originY}`);
       sh.classList.add('ark-corner-preview');
-    } else {
+      wd.previewingCorner = true;
+    } else if (!atCorner && wd.previewingCorner) {
       sh.classList.remove('ark-corner-preview');
+      wd.previewingCorner = false;
     }
   });
   const finishFloatDrag = e => {
@@ -735,11 +746,15 @@ function mount() {
 
     // 拖到任意屏幕角落仍然关闭弹窗；只隐藏弹窗，不改变悬浮球的位置。
     const vp = getViewport();
-    const rc = sh.getBoundingClientRect();
-    const leftGap = rc.left - vp.left;
-    const rightGap = vp.left + vp.vw - rc.right;
-    const topGap = rc.top - vp.top;
-    const bottomGap = vp.top + vp.vh - rc.bottom;
+    // 结束拖动时同样使用未缩放的布局坐标，保证预览状态不会改变最终收起判定。
+    const layoutLeft = sh.offsetLeft;
+    const layoutTop = sh.offsetTop;
+    const layoutW = sh.offsetWidth;
+    const layoutH = sh.offsetHeight;
+    const leftGap = layoutLeft;
+    const rightGap = vp.vw - layoutLeft - layoutW;
+    const topGap = layoutTop;
+    const bottomGap = vp.vh - layoutTop - layoutH;
     const cornerThreshold = 40;
     const nearLeft = leftGap <= cornerThreshold;
     const nearRight = rightGap <= cornerThreshold;
@@ -753,12 +768,14 @@ function mount() {
 
     // 在动画开始前保存面板的真实尺寸和位置；scale 动画会改变视觉边界，不能等收起后再读取。
     // offsetWidth/Height 读取布局尺寸，不受动画 transform 影响。
-    saveFloatSize(sh.offsetWidth || rc.width, sh.offsetHeight || rc.height);
-    saveFloatPos(rc.left - vp.left, rc.top - vp.top);
+    saveFloatSize(sh.offsetWidth, sh.offsetHeight);
+    saveFloatPos(layoutLeft, layoutTop);
     state._skipFloatSaveOnClose = true;
-    const originX = nearLeft ? 'left' : 'right';
-    const originY = nearTop ? 'top' : 'bottom';
-    sh.style.setProperty('--ark-tuck-origin', `${originX} ${originY}`);
+    if (!drag.previewingCorner) {
+      const originX = nearLeft ? 'left' : 'right';
+      const originY = nearTop ? 'top' : 'bottom';
+      sh.style.setProperty('--ark-tuck-origin', `${originX} ${originY}`);
+    }
     sh.style.setProperty('--ark-tuck-x', nearLeft ? '-7px' : '7px');
     sh.style.setProperty('--ark-tuck-y', nearTop ? '-5px' : '5px');
     sh.classList.add('ark-corner-tucking');
@@ -780,7 +797,7 @@ function mount() {
   dBar?.addEventListener('pointercancel', e => { if (wd?.pointerId === e.pointerId) { wd = null; sh.classList.remove('ark-corner-preview'); } });
   grip?.addEventListener('pointerdown', e => {
     if (loadCfg().viewMode !== 'float') return;
-    const rc = sh.getBoundingClientRect(); wr = { sx: e.clientX, sy: e.clientY, w: rc.width, h: rc.height };
+    wr = { sx: e.clientX, sy: e.clientY, w: sh.offsetWidth, h: sh.offsetHeight };
     try { grip.setPointerCapture(e.pointerId); } catch {}
     e.stopPropagation();
   });
