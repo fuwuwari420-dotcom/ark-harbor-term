@@ -16,7 +16,7 @@ const doc = topWin.document;
 
 const POS_KEY = 'ark_fab_pos_v1';
 const BOOT_KEY = 'ark_boot_chat_day_v2';
-const W = 50, H = 50, EDGE = 75;
+const W = 50, H = 50, EDGE = 50;
 const clamp = (v, a, b) => {
   const n = Number(v);
   return Number.isFinite(n) ? Math.min(Math.max(n, a), b) : a;
@@ -186,7 +186,7 @@ function applyViewMode(mode) {
     mask.classList.add('float-mode');
     const { vw, vh } = getViewport();
     const maxW = Math.max(1, vw - 16), maxH = Math.max(1, vh - 16);
-    const minW = Math.min(220, maxW), minH = Math.min(180, maxH);
+    const minW = Math.min(vw * 0.3, maxW), minH = Math.min(vh * 0.3, maxH);
     const rect = sh.getBoundingClientRect();
     const hadSize = Number.parseFloat(sh.style.width) > 0 && Number.parseFloat(sh.style.height) > 0;
     const w = clamp(hadSize ? rect.width : Math.min(400, maxW), minW, maxW);
@@ -538,7 +538,7 @@ function mount() {
     if (loadCfg().viewMode === 'float') {
       const { vw, vh } = getViewport();
       const maxW = Math.max(1, vw - 16), maxH = Math.max(1, vh - 16);
-      const minW = Math.min(220, maxW), minH = Math.min(180, maxH);
+      const minW = Math.min(vw * 0.3, maxW), minH = Math.min(vh * 0.3, maxH);
       const rc = sh.getBoundingClientRect();
       const w = clamp(rc.width, minW, maxW), h = clamp(rc.height, minH, maxH);
       sh.style.setProperty('width', w + 'px', 'important');
@@ -616,7 +616,7 @@ function mount() {
     if (!wr) return;
     const { vw, vh } = getViewport();
     const maxW = Math.max(1, vw - 16), maxH = Math.max(1, vh - 16);
-    const minW = Math.min(220, maxW), minH = Math.min(180, maxH);
+    const minW = Math.min(vw * 0.3, maxW), minH = Math.min(vh * 0.3, maxH);
     const left = sh.offsetLeft, top = sh.offsetTop;
     const availableW = Math.max(1, Math.min(maxW, vw - left - 8));
     const availableH = Math.max(1, Math.min(maxH, vh - top - 8));
