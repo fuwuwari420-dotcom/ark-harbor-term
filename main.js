@@ -506,15 +506,9 @@ function renderWorld(stat) {
     list = meta.archive.filter(it => state.feedChannel === 'all' || it['渠道'] === state.feedChannel);
   } else {
     const dynAll = (stat?.['资讯'] || []).filter(x => x?.['标题']);
-    const existKeys = new Set([...dynAll.map(itemKey), ...meta.archive.map(itemKey)]);
-    const dyn = dynAll.slice().reverse()
+    list = dynAll.slice().reverse()
       .filter(it => state.feedChannel === 'all' || it['渠道'] === state.feedChannel)
       .map(it => ({ ...it, isStatic: false, 时间: meta.times[itemKey(it)] || curTime }));
-    const st = state.staticFeed.filter(it => !existKeys.has(itemKey(it)) && matchMonth(it['月份'], curMonth) && (state.feedChannel === 'all' || it['渠道'] === state.feedChannel))
-      .map(it => ({ ...it, _s: curDist && it['区块'].includes(curDist) ? 3 : (it['区块'] === '全城' ? 2 : 1) }))
-      .sort((a, b) => b._s - a._s);
-    const maxSt = state.feedChannel === 'all' ? Math.max(3, Math.min(6, Math.round(dyn.length * 0.55) + 2)) : st.length;
-    list = dyn.concat(st.slice(0, maxSt));
   }
   state._feedView = list;
 
