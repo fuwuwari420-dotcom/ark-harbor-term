@@ -4,14 +4,22 @@ export const META_MARK = '$__META_EXTENSIBLE__$';
 export const FEED_MAX = 15;
 // 同系列两条之间的最小楼层差（3 = 至少隔开2轮对话后才可能抽到下一集）
 export const SERIES_GAP = 3;
-export const CHANNELS = ['内网通报', '官方公告', '新闻电台', '同城招聘', '网络论坛', '娱乐资讯', '暗网悬赏'];
+export const CHANNELS = ['内网通报', '官方公告', '新闻电台', '同城招聘', '网络论坛', '娱乐资讯', '暗网频道'];
 export const CH_CLASS = {
   '内网通报': 'ch-intranet', '官方公告': 'ch-official', '新闻电台': 'ch-radio',
-  '同城招聘': 'ch-jobs', '网络论坛': 'ch-forum', '娱乐资讯': 'ch-ent', '暗网悬赏': 'ch-darknet'
+  '同城招聘': 'ch-jobs', '网络论坛': 'ch-forum', '街区论坛': 'ch-forum',
+  '娱乐资讯': 'ch-ent', '暗网频道': 'ch-darknet', '暗网悬赏': 'ch-darknet'
 };
 const TIME_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
 
 let cachedStaticFeed = [];
+
+export function normalizeChannel(ch) {
+  const s = String(ch || '').trim();
+  if (s === '暗网悬赏') return '暗网频道';
+  if (s === '街区论坛') return '网络论坛';
+  return s;
+}
 
 export function esc(s) {
   return String(s == null ? '' : s)
@@ -19,7 +27,7 @@ export function esc(s) {
 }
 
 export function itemKey(it) {
-  return String(it['渠道'] || '') + '::' + String(it['标题'] || '');
+  return normalizeChannel(it?.['渠道']) + '::' + String(it?.['标题'] || '');
 }
 
 export function popToast(type, msg) {
@@ -132,9 +140,16 @@ export function syncAndTrimFeed() {
   const curTime = String(latest.stat['时间'] || '');
   const curMonth = parseInt((curTime.match(/^\d{4}-(\d{1,2})/) || [])[1], 10) || 0;
   const curDist = extractDistrict(latest.stat['当前位置']);
-  const rawFeed = latest.stat['资讯'].filter(x => x && typeof x === 'object' && x['标题']);
   const meta = readChatMeta();
   let dirty = false, mvuChanged = false;
+
+  const rawFeed = latest.stat['资讯']
+    .filter(x => x && typeof x === 'object' && x['标题'])
+    .map(it => {
+      const nc = normalizeChannel(it['渠道']);
+      if (nc !== it['渠道']) { mvuChanged = true; return { ...it, 渠道: nc }; }
+      return it;
+    });
 
   // 若玩家删楼回退，自动清理高于当前楼层的抽卡与系列记录
   if (latest.msgId !== null && meta.lastDrawMsgId > latest.msgId) {
@@ -158,17 +173,13 @@ export function syncAndTrimFeed() {
     dirty = true;
   }
 
-  rawFeed.forEach(it => {
-    const k = itemKey(it);
-    if (!meta.times[k] && curTime) { meta.times[k] = curTime; dirty = true; }
-  });
-
-  // 每个新楼层自动从静态库抽取 0~2 条写入 MVU /资讯（处于新鲜期，AI 可直接读取）
+  // 每个新楼层自动从静态库抽取写入 MVU /资讯（处于新鲜期，AI 可直接读取）
   if (cachedStaticFeed.length && latest.msgId !== null && meta.lastDrawMsgId !== latest.msgId) {
     meta.lastDrawMsgId = latest.msgId;
     dirty = true;
+    // 开局第0层自动抽2~3条铺底；后续每轮随机抽 0~2 条
     const drawCount = latest.msgId === 0
-      ? (Math.random() < 0.5 ? 1 : 2)
+      ? (Math.random() < 0.5 ? 2 : 3)
       : Math.floor(Math.random() * 3);
 
     const usedKeys = new Set([
@@ -202,7 +213,6 @@ export function syncAndTrimFeed() {
       const ck = itemKey(chosen);
       usedKeys.add(ck);
       meta.drawn[ck] = latest.msgId;
-      if (curTime) meta.times[ck] = curTime;
       if (chosen.series) {
         pickedSeriesThisTurn.add(chosen.series);
         const prev = meta.series[chosen.series]?.history || [];
@@ -226,7 +236,7 @@ export function syncAndTrimFeed() {
       const dropIdx = kept.findIndex(it => !pinSet.has(itemKey(it)));
       if (dropIdx === -1) break;
       const removed = kept.splice(dropIdx, 1)[0];
-      moved.push({ 时间: meta.times[itemKey(removed)] || curTime, ...removed });
+      moved.push({ 渠道: normalizeChannel(removed['渠道']), 标题: removed['标题'], 内容: removed['内容'] });
     }
     if (moved.length) {
       const exist = new Set(meta.archive.map(itemKey));
@@ -306,8 +316,8 @@ export async function loadWorldbookData() {
         content.split(/^---+$/m).forEach(b => {
           const t = b.trim();
           if (!t) return;
-          let ch = (t.match(/渠道\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim();
-          if (ch === '街区论坛') ch = '网络论坛';
+          const rawCh = (t.match(/渠道\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim();
+          const ch = normalizeChannel(rawCh);
           const sr = (t.match(/系列\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim() || '';
           let series = '', step = 1;
           if (sr) {
@@ -403,7 +413,7 @@ export function auditMessage(msg) {
     if (op === 'add' && (path === '/资讯/-' || path === '/资讯')) {
       if (!v || typeof v['渠道'] !== 'string' || typeof v['标题'] !== 'string' || typeof v['内容'] !== 'string') {
         add('error', '新增资讯缺字段', path, '缺少 渠道、标题 或 内容。', '补全三字段，否则终端将忽略该条。', '新增 /资讯/- 必须含 渠道、标题、内容 三字段。');
-      } else if (!CHANNELS.includes(v['渠道'])) {
+      } else if (!CHANNELS.includes(normalizeChannel(v['渠道']))) {
         add('warn', '资讯渠道不在白名单', path, `未知渠道 "${v['渠道']}"。`, `合法渠道：${CHANNELS.join(' / ')}。`, `/资讯 渠道仅限：${CHANNELS.join('、')}。`);
       }
     }
