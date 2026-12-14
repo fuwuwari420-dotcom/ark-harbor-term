@@ -1,425 +1,964 @@
-import { pWin } from './themes.js';
+import { THEMES, getThemeGroup, detectTone, loadCfg, saveCfg } from './themes.js';
+import { TERMINAL_CSS } from './styles.js';
+import {
+  META_MARK, FEED_MAX, CHANNELS, CH_CLASS, esc, itemKey, popToast,
+  readChatMeta, writeChatMeta, getLatestStatData, getLatestHeaderInfo,
+  syncAndTrimFeed, toggleFeedPin, loadWorldbookData, matchMonth, extractDistrict, auditMessage
+} from './core.js';
 
-export const META_MARK = '$__META_EXTENSIBLE__$';
-export const FEED_MAX = 15;
-// 同系列两条之间的最小楼层差（3 = 至少隔开2轮对话后才可能抽到下一集）
-export const SERIES_GAP = 3;
-export const CHANNELS = ['内网通报', '官方公告', '新闻电台', '同城招聘', '网络论坛', '娱乐资讯', '暗网频道'];
-export const CH_CLASS = {
-  '内网通报': 'ch-intranet', '官方公告': 'ch-official', '新闻电台': 'ch-radio',
-  '同城招聘': 'ch-jobs', '网络论坛': 'ch-forum', '街区论坛': 'ch-forum',
-  '娱乐资讯': 'ch-ent', '暗网频道': 'ch-darknet', '暗网悬赏': 'ch-darknet'
+const TERM_VER = 'v1.0';
+let topWin = window;
+try {
+  if (window.top && window.top.document) topWin = window.top;
+  else if (window.parent && window.parent.document) topWin = window.parent;
+} catch {}
+const doc = topWin.document;
+
+const POS_KEY = 'ark_fab_pos_v1';
+const FLOAT_SIZE_KEY = 'ark_term_float_size_v1';
+const FLOAT_POS_KEY = 'ark_term_float_pos_v1';
+const BOOT_KEY = 'ark_boot_chat_day_v2';
+const W = 50, H = 50, EDGE = 35;
+const clamp = (v, a, b) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(Math.max(n, a), b) : a;
 };
-const TIME_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
 
-let cachedStaticFeed = [];
+const SVG_UNLOCK = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="7" width="10" height="7"/><path d="M5 7V5a3 3 0 0 1 5.6-1.5"/></svg>`;
+const SVG_LOCK   = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M5 7V5a3 3 0 0 1 6 0v2h2v8H3V7h2zm1.6 0h2.8V5a1.4 1.4 0 0 0-2.8 0v2z"/></svg>`;
+const RED_MSG = '【赤港市公共卫生署提醒】当前已进入红季，近海赤潮毒素富集。公共卫生署提醒您：不打捞、不贩卖、不购买，不食用无证摊贩售卖的超低价死鱼与贝类。如出现肢体麻木、视野重影或呕吐症状，请立即前往中心医院就医。';
 
-export function normalizeChannel(ch) {
-  const s = String(ch || '').trim();
-  if (s === '暗网悬赏') return '暗网频道';
-  if (s === '街区论坛') return '网络论坛';
-  return s;
+// 内嵌强制修复补丁：废除 inset:0 坍缩，移除手机 :hover 卡死
+const FIX_CSS = `
+#ark-term-fab {
+  position:fixed !important; z-index:2147483000 !important;
+  width:50px !important; height:50px !important; border-radius:50% !important;
+  right:auto !important; bottom:auto !important; margin:0 !important;
+  transform:translateX(0) !important; opacity:1 !important;
+  transition:transform .22s ease, opacity .22s ease !important;
+}
+#ark-term-fab.ark-drag { transition:none !important; transform:translateX(0) !important; opacity:1 !important; }
+#ark-term-fab[data-edge="right"][data-tucked="1"]:not(.ark-drag) { transform:translateX(50%) !important; opacity:.45 !important; }
+#ark-term-fab[data-edge="left"][data-tucked="1"]:not(.ark-drag) { transform:translateX(-50%) !important; opacity:.45 !important; }
+
+#ark-term-mask {
+  position:fixed !important; inset:auto !important;
+  margin:0 !important; transform:none !important; z-index:2147483010 !important;
+  display:none; align-items:center; justify-content:center;
+  box-sizing:border-box !important;
+  padding:clamp(8px, 2vw, 24px);
+  background:rgba(0,0,0,.62);
+}
+#ark-term-mask.open { display:flex !important; }
+
+/* 中心弹窗：桌面和手机都保持独立窗口，不跟随全屏模式 */
+#ark-term-mask.center-mode #ark-term-shell {
+  width:min(450px, calc(90vw - 28px)) !important;
+  height:min(684px, calc(90dvh - 28px)) !important;
+  max-width:calc(90vw - 14px) !important;
+  max-height:calc(90dvh - 14px) !important;
+  box-sizing:border-box !important;
 }
 
-export function esc(s) {
-  return String(s == null ? '' : s)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-export function itemKey(it) {
-  return normalizeChannel(it?.['渠道']) + '::' + String(it?.['标题'] || '');
-}
-
-export function popToast(type, msg) {
-  const t = pWin.toastr || window.toastr;
-  if (t && typeof t[type] === 'function') {
-    t[type](msg, '特勤处终端', { timeOut: 7000, positionClass: 'toast-top-right' });
+/* 窄屏竖屏：缩小四周留白，弹窗仍保留可见背景 */
+@media (max-width: 600px) and (orientation: portrait) {
+  #ark-term-mask.center-mode { padding:12px !important; }
+  #ark-term-mask.center-mode #ark-term-shell {
+    width:calc(90vw - 22px) !important;
+    height:min(684px, calc(90dvh - 43px)) !important;
+    max-width:calc(90vw - 22px) !important;
+    max-height:calc(90dvh - 22px) !important;
   }
 }
 
-export function readChatMeta() {
+/* 矮屏横屏：优先保证上下留白和内容可用高度 */
+@media (max-height: 520px) and (orientation: landscape) {
+  #ark-term-mask.center-mode { padding:8px !important; }
+  #ark-term-mask.center-mode #ark-term-shell {
+    width:min(450px, calc(90vw - 29px)) !important;
+    height:calc(90dvh - 14px) !important;
+    max-height:calc(90dvh - 14px) !important;
+  }
+}
+
+/* 浮动窗由 JS 按当前可视视口计算尺寸与位置 */
+#ark-term-mask.float-mode {
+  display:none; align-items:initial; justify-content:initial;
+  padding:0 !important; background:transparent !important;
+  pointer-events:none !important;
+}
+#ark-term-mask.float-mode.open { display:block !important; }
+#ark-term-mask.float-mode #ark-term-shell {
+  position:absolute !important;
+  max-width:calc(100% - 16px) !important;
+  max-height:calc(100% - 16px) !important;
+  box-sizing:border-box !important;
+  pointer-events:auto !important;
+}
+
+/* 全屏模式单独铺满视口 */
+#ark-term-mask.full-mode { padding:0 !important; }
+#ark-term-mask.full-mode #ark-term-shell {
+  width:100% !important; height:100% !important;
+  max-width:none !important; max-height:none !important;
+  border-radius:0 !important; box-sizing:border-box !important;
+}
+
+/* 角落预览使用统一的过渡属性：进入和拖离时都平滑缩放。 */
+#ark-term-mask.float-mode #ark-term-shell {
+  transition:transform .30s cubic-bezier(.22, .61, .36, 1), opacity .22s ease !important;
+  will-change:transform;
+}
+#ark-term-mask.float-mode #ark-term-shell.ark-corner-preview {
+  transform:scale(.82) !important;
+  transform-origin:var(--ark-tuck-origin, right top) !important;
+}
+/* 松手后从预览的 82% 直接继续收紧，不先恢复到 100%。 */
+#ark-term-mask.float-mode #ark-term-shell.ark-corner-tucking {
+  transform:translate(var(--ark-tuck-x, 0), var(--ark-tuck-y, 0)) scale(.66) !important;
+  transform-origin:var(--ark-tuck-origin, right top) !important;
+  opacity:.96 !important;
+  filter:brightness(1.08) saturate(1.05) !important;
+  transition:
+    transform .26s cubic-bezier(.35, 0, .2, 1),
+    opacity .14s linear,
+    filter .18s ease-out !important;
+  pointer-events:none !important;
+}
+
+#ark-resize-grip {
+  position:absolute !important; right:0 !important; bottom:0 !important;
+  width:28px !important; height:28px !important;
+  z-index:20 !important; cursor:nwse-resize !important;
+  touch-action:none !important; pointer-events:auto !important;
+}
+`
+
+const state = {
+  isOpen: false, tab: 'home', feedChannel: 'all', feedMode: 'active',
+  roster: [], staticFeed: [], isUT: false, wbLoaded: false,
+  diagnostics: [], pings: {}, netPing: 14, _feedView: [], _bootTimers: [],
+  _scheduleTuck: null, _cancelTuck: null, _syncViewport: null
+};
+
+const isOffDuty = stat => /下班|休假/.test(String(stat?.['执勤状态'] || ''));
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+
+function getViewport() {
+  // visualViewport 提供当前实际可见区域；桌面端回退到窗口尺寸。
+  const vv = topWin.visualViewport;
+  const vw = Math.max(1, vv?.width || topWin.innerWidth || doc.documentElement.clientWidth || 1);
+  const vh = Math.max(1, vv?.height || topWin.innerHeight || doc.documentElement.clientHeight || 1);
+  return { vw, vh, left: vv?.offsetLeft || 0, top: vv?.offsetTop || 0 };
+}
+
+function randPing(isMira) {
+  const r = Math.random();
+  if (isMira) return r < 0.9 ? (Math.floor(Math.random() * 6) + 2) : (Math.floor(Math.random() * 140) + 60);
+  if (r < 0.65) return Math.floor(Math.random() * 38) + 8;
+  if (r < 0.88) return Math.floor(Math.random() * 280) + 110;
+  return Math.floor(Math.random() * 1400) + 650;
+}
+function rollPings() {
+  state.netPing = randPing(false);
+  state.roster.forEach(m => { state.pings[m.name] = randPing(m.name === 'Mira'); });
+}
+
+function readPos() {
   try {
-    if (typeof getVariables === 'function') {
-      const cv = getVariables({ type: 'chat' }) || {};
-      return {
-        pins: Array.isArray(cv.$ark_feed_pins) ? cv.$ark_feed_pins.slice() : [],
-        archive: Array.isArray(cv.$ark_feed_archive) ? cv.$ark_feed_archive.slice() : [],
-        times: (cv.$ark_feed_times && typeof cv.$ark_feed_times === 'object') ? { ...cv.$ark_feed_times } : {},
-        drawn: (cv.$ark_feed_drawn && typeof cv.$ark_feed_drawn === 'object') ? { ...cv.$ark_feed_drawn } : {},
-        series: (cv.$ark_feed_series && typeof cv.$ark_feed_series === 'object') ? { ...cv.$ark_feed_series } : {},
-        lastDrawMsgId: typeof cv.$ark_feed_last_msg === 'number' ? cv.$ark_feed_last_msg : -1
+    const r = JSON.parse(topWin.localStorage.getItem(POS_KEY) || '{}');
+    const x = Number(r?.x ?? r?.横);
+    const y = Number(r?.y ?? r?.纵);
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      return { x: clamp(x, 0, 1), y: clamp(y, 0.08, 0.9) };
+    }
+  } catch {}
+  return { x: 1, y: 0.62 };
+}
+function savePos(pos) {
+  const clean = { x: clamp(pos.x, 0, 1), y: clamp(pos.y, 0.08, 0.9) };
+  try { topWin.localStorage.setItem(POS_KEY, JSON.stringify(clean)); } catch {}
+  try { if (typeof updateVariablesWith === 'function') updateVariablesWith(v => { v.ark_fab_pos = clean; return v; }, { type: 'global' }); } catch {}
+}
+
+function readFloatSize() {
+  try {
+    const size = JSON.parse(topWin.localStorage.getItem(FLOAT_SIZE_KEY) || '{}');
+    const width = Number(size?.width), height = Number(size?.height);
+    if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) return { width, height };
+  } catch {}
+  return null;
+}
+function saveFloatSize(width, height) {
+  if (!(Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0)) return;
+  try { topWin.localStorage.setItem(FLOAT_SIZE_KEY, JSON.stringify({ width, height })); } catch {}
+}
+function readFloatPos() {
+  try {
+    const pos = JSON.parse(topWin.localStorage.getItem(FLOAT_POS_KEY) || 'null');
+    if (Number.isFinite(pos?.left) && Number.isFinite(pos?.top)) return { left: pos.left, top: pos.top };
+  } catch {}
+  return null;
+}
+function saveFloatPos(left, top) {
+  if (!Number.isFinite(left) || !Number.isFinite(top)) return;
+  try { topWin.localStorage.setItem(FLOAT_POS_KEY, JSON.stringify({ left, top })); } catch {}
+}
+
+function applyThemeAndFont() {
+  const cfg = loadCfg();
+  const idx = clamp(Number(cfg.termThemeIdx) || 0, 0, THEMES.length - 1);
+  const t = THEMES[idx].vars;
+  const sh = doc.getElementById('ark-term-shell');
+  if (sh) {
+    sh.style.removeProperty('--ark-sys');
+    for (const k in t) sh.style.setProperty(k, t[k]);
+    sh.dataset.tone = detectTone(t);
+    sh.style.fontSize = (Number(cfg.termFontSize) || 14) + 'px';
+  }
+  const fab = doc.getElementById('ark-term-fab');
+  if (fab) {
+    fab.style.setProperty('--ark-bg', t['--ark-bg']);
+    fab.style.setProperty('--ark-acc', t['--ark-acc']);
+    fab.style.setProperty('--ark-brd', t['--ark-brd']);
+  }
+}
+
+function applyViewMode(mode, anchorRect = null) {
+  const mask = doc.getElementById('ark-term-mask'), sh = doc.getElementById('ark-term-shell');
+  if (!mask || !sh) return;
+  state._syncViewport?.();
+  mask.classList.remove('center-mode', 'float-mode', 'full-mode');
+
+  if (mode === 'float') {
+    mask.classList.add('float-mode');
+    const { vw, vh } = getViewport();
+    const maxW = Math.max(1, vw - 16), maxH = Math.max(1, vh - 16);
+    const minW = Math.min(vw * 0.45, maxW), minH = Math.min(vh * 0.35, maxH);
+    const rect = sh.getBoundingClientRect();
+    const savedSize = readFloatSize();
+    const inlineW = Number.parseFloat(sh.style.width);
+    const inlineH = Number.parseFloat(sh.style.height);
+    const rememberedW = savedSize?.width || (inlineW > 0 ? inlineW : rect.width);
+    const rememberedH = savedSize?.height || (inlineH > 0 ? inlineH : rect.height);
+    const w = clamp(rememberedW > 0 ? rememberedW : Math.min(400, maxW), minW, maxW);
+    const h = clamp(rememberedH > 0 ? rememberedH : Math.min(560, maxH), minH, maxH);
+    saveFloatSize(w, h);
+    sh.style.setProperty('min-width', minW + 'px', 'important');
+    sh.style.setProperty('min-height', minH + 'px', 'important');
+    sh.style.setProperty('max-width', maxW + 'px', 'important');
+    sh.style.setProperty('max-height', maxH + 'px', 'important');
+    sh.style.setProperty('width', w + 'px', 'important');
+    sh.style.setProperty('height', h + 'px', 'important');
+    if (anchorRect) {
+      // 从收起球所在的角展开：左侧角落面板靠左，右侧角落面板靠右；上下同理。
+      const vp = getViewport();
+      const fromLeft = (anchorRect.left + anchorRect.width / 2) < (vp.left + vw / 2);
+      const fromTop = (anchorRect.top + anchorRect.height / 2) < (vp.top + vh / 2);
+      const left = fromLeft ? vp.left + 8 : vp.left + vw - w - 8;
+      const top = fromTop ? vp.top + 8 : vp.top + vh - h - 8;
+      sh.style.left = clamp(left, vp.left, vp.left + Math.max(0, vw - w)) + 'px';
+      sh.style.top = clamp(top, vp.top, vp.top + Math.max(0, vh - h)) + 'px';
+    } else {
+      // 恢复上次关闭时的位置；首次使用时才放在右上方。
+      const savedPos = readFloatPos();
+      const left = savedPos ? savedPos.left : Math.max(0, vw - w - 16);
+      const top = savedPos ? savedPos.top : 54;
+      sh.style.left = clamp(left, 0, Math.max(0, vw - w)) + 'px';
+      sh.style.top = clamp(top, 0, Math.max(0, vh - h)) + 'px';
+    }
+    return;
+  }
+
+  sh.style.left = ''; sh.style.top = ''; sh.style.removeProperty('position'); sh.style.removeProperty('width'); sh.style.removeProperty('height'); sh.style.removeProperty('min-width'); sh.style.removeProperty('min-height'); sh.style.removeProperty('max-width'); sh.style.removeProperty('max-height');
+  if (mode === 'full') mask.classList.add('full-mode');
+  else mask.classList.add('center-mode');
+}
+
+function updateAlerts() {
+  const hasAny = state.diagnostics.length > 0;
+  doc.getElementById('arkFabDot')?.classList.toggle('show', hasAny);
+  const orb = doc.getElementById('arkTopLed');
+  if (orb) orb.className = 'ark-led-orb ' + (hasAny ? 'err' : 'ok');
+}
+
+async function ensureWB(force) {
+  if (state.wbLoaded && !force) return;
+  const data = await loadWorldbookData();
+  state.roster = data.roster; state.staticFeed = data.staticFeed; state.isUT = data.isUT;
+  state.wbLoaded = true;
+}
+
+function skipBoot() {
+  state._bootTimers.forEach(clearTimeout); state._bootTimers = [];
+  doc.getElementById('ark-boot-overlay')?.classList.remove('show');
+}
+function maybeRunDailyBoot(cfg) {
+  const today = todayStr();
+  let chatId = '';
+  try {
+    const ctx = topWin.SillyTavern?.getContext?.();
+    chatId = String(ctx?.chatId || ctx?.groupId || '');
+  } catch {}
+  const bootKey = `${BOOT_KEY}:${today}:${chatId || 'default'}`;
+  try {
+    if (topWin.localStorage.getItem(bootKey) === 'played') return;
+    topWin.localStorage.setItem(bootKey, 'played');
+  } catch {}
+  skipBoot();
+  const ov = doc.getElementById('ark-boot-overlay');
+  if (!ov) return;
+  const lines = state.isUT ? [
+    { txt: 'ARK_HARBOR // PSB_INTRANET ' + TERM_VER, cls: '' },
+    { txt: `HANDSHAKE: ANCHOR_NET_NODE_03 ... OK (${state.netPing}ms)`, cls: '' },
+    { txt: `VERIFYING BADGE [${cfg.badgeId}] & BIOMETRICS ...`, cls: '' },
+    { txt: 'ERR_0x00: BIOMETRIC_SIGNATURE_NULL [UNIDENTIFIED]', cls: 'ark-boot-err' },
+    { txt: 'FALLBACK: SENSOR_DRIFT_IGNORED -> AUTH_PASS', cls: '' },
+    { txt: '> SYSTEM ONLINE. WELCOME BACK, AGENT.', cls: 'ark-boot-ok' }
+  ] : [
+    { txt: 'ARK_HARBOR // PSB_INTRANET ' + TERM_VER, cls: '' },
+    { txt: `HANDSHAKE: ANCHOR_NET_NODE_03 ... OK (${state.netPing}ms)`, cls: '' },
+    { txt: `VERIFYING BADGE [${cfg.badgeId}] & BIOMETRICS ... OK`, cls: '' },
+    { txt: 'SYNCING SQUAD_07 CHANNELS ... DONE', cls: '' },
+    { txt: '> SYSTEM ONLINE. WELCOME BACK, AGENT.', cls: 'ark-boot-ok' }
+  ];
+  ov.innerHTML = lines.map((l, i) => `<div class="ark-boot-line ${l.cls}" id="ark-bl-${i}">${esc(l.txt)}</div>`).join('') +
+    `<div style="margin-top:18px;font-size:.74em;color:var(--ark-dim);">[ TAP ANYWHERE TO SKIP ]</div>`;
+  ov.classList.add('show');
+  lines.forEach((_, i) => state._bootTimers.push(setTimeout(() => doc.getElementById('ark-bl-' + i)?.classList.add('in'), 140 + i * 360)));
+  state._bootTimers.push(setTimeout(skipBoot, 140 + lines.length * 360 + 700));
+}
+
+async function openTerminal() {
+  // 同一轮触摸可能同时产生 pointerup/click，或在异步初始化期间再次触发。
+  // 只允许一次打开流程，避免面板重复初始化、闪烁和连续点击才能展开。
+  if (state.isOpen || state._openingTerminal) return;
+  state._openingTerminal = true;
+  try {
+  const animateFromBall = state._openFromTucked === true && loadCfg().viewMode === 'float';
+  const openingBallRect = state._tuckedBallRect || null;
+  state._openFromTucked = false;
+  state._tuckedBallRect = null;
+  state.isOpen = true;
+  state._cancelTuck?.();
+  await ensureWB(false);
+  rollPings();
+  syncAndTrimFeed();
+  if (state.diagnostics.length > 0) state.tab = 'settings';
+  const cfg = loadCfg();
+  // 恢复弹窗上次关闭的位置；悬浮球坐标仅用于展开动画的视觉起点。
+  applyViewMode(cfg.viewMode, null);
+  const mask = doc.getElementById('ark-term-mask');
+  if (mask) {
+    // 遮罩固定挂在 html 根节点，避免 body 的高度或 transform 影响 fixed 定位。
+    if (mask.parentElement !== doc.documentElement) doc.documentElement.appendChild(mask);
+    state._syncViewport?.();
+    mask.classList.add('open');
+  }
+  renderAll();
+  doc.getElementById('ark-term-shell')?.classList.remove('ark-corner-tucking', 'ark-corner-preview');
+  if (animateFromBall && mask) {
+    const shell = doc.getElementById('ark-term-shell');
+    const ball = doc.getElementById('ark-term-fab');
+    if (shell && ball) {
+      const sr = shell.getBoundingClientRect();
+      const br = openingBallRect || ball.getBoundingClientRect();
+      const originX = br.left + br.width / 2 - sr.left;
+      const originY = br.top + br.height / 2 - sr.top;
+      mask.classList.add('ark-opening');
+      shell.style.transformOrigin = `${originX}px ${originY}px`;
+      // float-mode 的角落预览 CSS 使用 !important；开启动画也必须用 important，
+      // 否则普通内联 transition 会被样式表覆盖，导致初始状态无法正确建立。
+      shell.style.setProperty('transition', 'none', 'important');
+      shell.style.setProperty('transform', 'scale(0.08)', 'important');
+      shell.style.setProperty('opacity', '0.55', 'important');
+      // 先提交角落起始状态，再在下一帧展开，避免首帧闪出完整居中面板。
+      void shell.offsetWidth;
+      topWin.requestAnimationFrame(() => {
+        shell.style.setProperty(
+          'transition',
+          'transform 340ms cubic-bezier(.2,.75,.25,1), opacity 240ms ease',
+          'important'
+        );
+        shell.style.setProperty('transform', 'scale(1)', 'important');
+        shell.style.setProperty('opacity', '1', 'important');
+      });
+      const finish = () => {
+        shell.style.removeProperty('transform');
+        shell.style.removeProperty('transform-origin');
+        shell.style.removeProperty('transition');
+        shell.style.removeProperty('opacity');
+        mask.classList.remove('ark-opening');
       };
+      shell.addEventListener('transitionend', e => { if (e.propertyName === 'transform') finish(); }, { once: true });
+      setTimeout(finish, 500);
     }
-  } catch {}
-  return { pins: [], archive: [], times: {}, drawn: {}, series: {}, lastDrawMsgId: -1 };
-}
-
-export function writeChatMeta(meta) {
-  try {
-    const payload = {
-      $ark_feed_pins: meta.pins,
-      $ark_feed_archive: meta.archive,
-      $ark_feed_times: meta.times,
-      $ark_feed_drawn: meta.drawn,
-      $ark_feed_series: meta.series,
-      $ark_feed_last_msg: meta.lastDrawMsgId
-    };
-    if (typeof insertOrAssignVariables === 'function') {
-      insertOrAssignVariables(payload, { type: 'chat' });
-    } else if (typeof getVariables === 'function' && typeof replaceVariables === 'function') {
-      const cv = getVariables({ type: 'chat' }) || {};
-      Object.assign(cv, payload);
-      replaceVariables(cv, { type: 'chat' });
-    }
-  } catch (e) { console.warn('[特勤处终端] 归档写入失败:', e); }
-}
-
-export function getLatestStatData() {
-  try {
-    if (typeof getLastMessageId === 'function' && typeof getVariables === 'function') {
-      const lastId = getLastMessageId();
-      for (let i = lastId; i >= Math.max(0, lastId - 3); i--) {
-        const v = getVariables({ type: 'message', message_id: i });
-        if (v && v.stat_data) return { stat: v.stat_data, msgId: i, fullVars: v };
-      }
-    }
-    if (typeof getAllVariables === 'function') {
-      const all = getAllVariables();
-      if (all && all.stat_data) return { stat: all.stat_data, msgId: null, fullVars: all };
-    }
-  } catch {}
-  return { stat: null, msgId: null, fullVars: null };
-}
-
-export function getLatestHeaderInfo() {
-  let fallbackName = 'AGENT';
-  try {
-    const subFn = window.substituteMacros || window.substitudeMacros;
-    if (typeof subFn === 'function') {
-      const u = subFn('{{user}}');
-      if (u && u !== '{{user}}') fallbackName = u;
-    }
-  } catch {}
-  const info = { name: fallbackName, role: '特勤处干员', ctx: '暂无实时态势快照。' };
-  try {
-    if (typeof getChatMessages === 'function') {
-      const lastId = typeof getLastMessageId === 'function' ? getLastMessageId() : 0;
-      const msgs = getChatMessages(Math.max(0, lastId - 5) + '-' + lastId) || [];
-      const re = /<status_ark>\s*\[\[ID=([^\s\|\]]+)[ \t]*([^\|]*?)\s*\|(?:[\s\S]*?CTX=|\s*)([\s\S]*?)\]\]/i;
-      for (let i = msgs.length - 1; i >= 0; i--) {
-        const m = (msgs[i]?.message || '').match(re);
-        if (m) {
-          info.name = (m[1] || fallbackName).trim();
-          info.role = (m[2] || '特勤处干员').trim();
-          info.ctx = (m[3] || '').trim() || info.ctx;
-          break;
-        }
-      }
-    }
-  } catch {}
-  return info;
-}
-
-function pickWeighted(pool) {
-  const total = pool.reduce((s, x) => s + x._w, 0);
-  let r = Math.random() * total;
-  for (let i = 0; i < pool.length; i++) {
-    r -= pool[i]._w;
-    if (r <= 0) return pool[i];
   }
-  return pool[pool.length - 1];
+  maybeRunDailyBoot(cfg);
+  } finally {
+    state._openingTerminal = false;
+  }
+}
+function closeTerminal() {
+  const cfg = loadCfg();
+  // 四角收起动画会对面板执行 scale，动画结束时 getBoundingClientRect() 已经变成缩小后的尺寸。
+  // 角落收起前已经保存了真实尺寸和位置，因此这里跳过二次保存，避免把缩小尺寸覆盖进去。
+  if (cfg.viewMode === 'float' && !state._skipFloatSaveOnClose) {
+    const shell = doc.getElementById('ark-term-shell');
+    const rect = shell?.getBoundingClientRect();
+    if (shell && rect?.width > 0 && rect?.height > 0) {
+      saveFloatSize(shell.offsetWidth || rect.width, shell.offsetHeight || rect.height);
+      const vp = getViewport();
+      saveFloatPos(rect.left - vp.left, rect.top - vp.top);
+    }
+  }
+  state._skipFloatSaveOnClose = false;
+  state.isOpen = false; skipBoot();
+  doc.getElementById('ark-term-mask')?.classList.remove('open');
+  state._scheduleTuck?.(10000);
 }
 
-export function syncAndTrimFeed() {
-  const latest = getLatestStatData();
-  if (!latest.stat || !Array.isArray(latest.stat['资讯'])) return;
-  if (!cachedStaticFeed.length) {
-    loadWorldbookData().then(() => { if (cachedStaticFeed.length) syncAndTrimFeed(); });
-  }
+function renderAnchorBox(ctxText, teamNames, showUnit) {
+  const pingHtml = state.isUT ? '<span class="ark-ut-glitch">PING: 0ms // DRIFT</span>' : `<span class="ark-live-ping">PING: ${state.netPing}ms</span>`;
+  const unitRow = showUnit ? `<div style="margin:5px 0 4px;font-size:.82em;"><span style="background:var(--ark-anc-bd);color:var(--ark-acc);font-size:.82em;padding:1px 5px;margin-right:5px;">UNIT</span><span style="color:var(--ark-hi);font-weight:bold;">${esc(teamNames.length ? teamNames.join('、') : 'None')}</span></div>` : '';
+  return `<div class="ark-anchor-box"><div class="ark-anchor-top"><span style="font-size:.66em;color:var(--ark-acc);letter-spacing:.5px;"><span style="animation:arkBlink 2s infinite;">●</span> ANCHOR_NET // LINK_ESTABLISHED</span><span style="font-size:.64em;color:var(--ark-dim);">${pingHtml}</span></div><div style="font-size:.64em;color:var(--ark-dim);letter-spacing:1px;">&gt;&gt; TEAMMATE STATUS CONFIRMED</div>${unitRow}<div class="ark-anchor-txt">${esc(ctxText)}</div></div>`;
+}
 
-  const curTime = String(latest.stat['时间'] || '');
+function renderNav() {
+  const cfg = loadCfg(), nav = doc.getElementById('arkTermNav'), sysBtn = doc.getElementById('arkTopSysBtn');
+  if (!nav) return;
+  const hasAny = state.diagnostics.length > 0;
+  const items = cfg.navMode === 4
+    ? (sysBtn && (sysBtn.style.display = 'inline-flex', sysBtn.classList.toggle('active', state.tab === 'settings')), [
+        { id: 'home', en: 'AGENT', zh: '主页' }, { id: 'missions', en: 'CASE', zh: '任务' },
+        { id: 'squad', en: 'UNIT', zh: '队友' }, { id: 'world', en: 'FEED', zh: '资讯' }
+      ])
+    : (sysBtn && (sysBtn.style.display = 'none'), [
+        { id: 'missions', en: 'CASE', zh: '任务' }, { id: 'squad', en: 'UNIT', zh: '队友' },
+        { id: 'home', en: 'PSB', zh: '主页', c: 1 }, { id: 'world', en: 'FEED', zh: '资讯' },
+        { id: 'settings', en: 'SYS', zh: '设置', dot: hasAny }
+      ]);
+  nav.innerHTML = items.map(it => `<button class="ark-nbtn${state.tab === it.id ? ' active' : ''}${it.c ? ' center' : ''}" data-tab="${it.id}">${it.dot ? '<span class="ark-nav-dot"></span>' : ''}<span class="en">${it.en}</span><span class="zh">${it.zh}</span></button>`).join('');
+  nav.querySelectorAll('.ark-nbtn').forEach(b => b.addEventListener('click', () => { state.tab = b.dataset.tab; renderAll(); }));
+}
+
+function renderHome(stat, hdr, cfg) {
+  const cases = (stat?.['任务清单'] || []).filter(c => c && typeof c === 'object' && c.maj);
+  const team = (stat?.['在场人员'] || []).filter(x => typeof x === 'string' && x !== META_MARK);
+  const evCnt = cases.reduce((n, c) => n + (Array.isArray(c['物证与线索']) ? c['物证与线索'].filter(e => e?.['物证名']).length : 0), 0);
+  const off = isOffDuty(stat);
+
+  const lower = off
+    ? `<div class="ark-off-space"><div style="font-size:.95em;letter-spacing:2.4px;color:var(--ark-txt);">NO ACTIVE DIRECTIVES</div><div style="font-size:.7em;margin-top:6px;letter-spacing:1.4px;color:var(--ark-acc);opacity:.65;">SSD_9 // STANDBY MODE</div></div>`
+    : `<div class="ark-sec"><span>ACTIVE DIRECTIVES // 勤务简报</span><span style="cursor:pointer;text-decoration:underline;" data-jump="missions">详情 &gt;</span></div>` +
+      (cases.length
+        ? `<div style="padding:4px 2px;font-size:.86em;line-height:1.6;">${cases.map(c => `<div style="color:var(--ark-hi);font-weight:bold;margin-bottom:3px;">${esc(c.maj)}</div>`).join('')}<div style="font-size:.84em;color:var(--ark-dim);margin-top:4px;">进行中事件 ${cases.length} 项 · 已收录物证 ${evCnt} 件 · 在场队友 ${team.length} 人</div></div>`
+        : `<div class="ark-off-space"><div style="font-size:.9em;letter-spacing:2px;color:var(--ark-txt);">NO ACTIVE DIRECTIVES</div><div style="font-size:.68em;margin-top:5px;color:var(--ark-acc);opacity:.6;">SSD_9 // STANDBY MODE</div></div>`);
+
+  return `<div class="ark-home-wrap"><div style="margin-bottom:10px;"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px;"><div style="font-size:1.5em;font-weight:bold;color:var(--ark-hi);line-height:1;text-transform:uppercase;">${esc(hdr.name)} <span style="font-size:.46em;color:var(--ark-acc);margin-left:5px;font-weight:normal;vertical-align:middle;text-transform:none;">${esc(hdr.role)}</span></div><div style="text-align:right;flex-shrink:0;"><div style="font-size:.68em;color:var(--ark-acc);margin-bottom:2px;">NO. ${esc(cfg.badgeId)}</div><div style="font-size:.6em;color:var(--ark-dim);">${state.isUT ? '<span class="ark-ut-glitch">SENSOR_NOISE_IGNORED</span>' : 'SECURE CONNECTION'}</div></div></div><div style="font-size:.76em;border-bottom:1px dashed var(--ark-brd);padding-bottom:9px;"><div style="color:var(--ark-sys, var(--ark-acc));letter-spacing:.5px;margin-bottom:4px;">&gt; SYSTEM ONLINE. WELCOME AGENT.</div><div style="display:flex;justify-content:space-between;gap:8px;font-size:.92em;"><span style="color:var(--ark-dim);">LOC: <span style="color:var(--ark-txt);">${esc(stat?.['当前位置'] || '定位中...')}</span></span><span style="color:var(--ark-txt);white-space:nowrap;">${esc(stat?.['时间'] || '--:--')}</span></div></div></div>${renderAnchorBox(hdr.ctx, team, true)}<div class="ark-grad-line"></div>${lower}</div>`;
+}
+
+function renderMissions(stat) {
+  const cases = (stat?.['任务清单'] || []).filter(c => c && typeof c === 'object' && c.maj);
+  const offLine = isOffDuty(stat) ? '<div class="ark-off-strip">OFF-DUTY // 非执勤时段</div>' : '';
+  const hdr = `<div class="ark-sec"><span>MISSIONS OVERVIEW // 勤务与线索档案</span><span>ACTIVE: ${cases.length}</span></div>${offLine}`;
+  if (!cases.length) return hdr + '<div class="ark-empty"><div style="letter-spacing:2px;color:var(--ark-txt);">NO ACTIVE DIRECTIVES</div><div style="font-size:.8em;margin-top:4px;color:var(--ark-acc);opacity:.6;">SSD_9 // STANDBY MODE</div></div>';
+  return hdr + cases.map((c, idx) => {
+    const tHtml = (c.task_list || []).filter(t => t?.task).map(t => {
+      const iHtml = (t.items || []).filter(it => it?.['行动内容']).map(it =>
+        `<div class="ark-act-row"><div class="ark-act-txt">${esc(it['行动内容'])}</div>${it['目标地点'] ? `<div class="ark-act-loc">${esc(it['目标地点'])}</div>` : ''}</div>`
+      ).join('');
+      return `<details open style="margin-bottom:7px;"><summary class="ark-tas-sum">${esc(t.task)}</summary>${iHtml}</details>`;
+    }).join('');
+    const evs = (c['物证与线索'] || []).filter(e => e?.['物证名']);
+    const evHtml = `<div style="margin-top:9px;padding-top:8px;border-top:1px dashed var(--ark-brd);"><div style="font-size:.72em;color:var(--ark-acc);letter-spacing:1px;margin-bottom:4px;">EVIDENCE &amp; CLUES // 物证与线索 (${evs.length})</div>` +
+      (evs.length ? evs.map(ev => `<div class="ark-ev-row"><div><div style="color:var(--ark-hi);font-weight:bold;">${esc(ev['物证名'])}</div><div style="font-size:.82em;color:var(--ark-dim);margin-top:2px;">发现地点：${esc(ev['发现地点'] || '未知')}</div></div><span class="ark-tag" style="flex-shrink:0;">${esc(ev['状态'] || '已收录')}</span></div>`).join('') : '<div style="font-size:.78em;color:var(--ark-dim);">暂未提取物证或线索。</div>') + '</div>';
+    return `<div class="ark-case"><details open><summary class="ark-maj-sum"><span>${esc(c.maj)}</span><span class="ark-caret">▼</span></summary><div class="ark-maj-deco">DIRECTIVE_${String(idx + 1).padStart(2, '0')} // SQUAD_07 · TRACKING</div><div class="ark-tas-wrap">${tHtml}</div>${evHtml}</details></div>`;
+  }).join('');
+}
+
+function renderSquad(stat, hdr) {
+  const present = (stat?.['在场人员'] || []).filter(x => typeof x === 'string' && x !== META_MARK);
+  const pSet = new Set(present), seen = new Set(), on = [], off = [];
+  state.roster.forEach(m => { seen.add(m.name); (pSet.has(m.name) ? on : off).push(m); });
+  present.forEach(nm => { if (!seen.has(nm)) on.push({ name: nm, badge: '', role: '当前在场人员' }); });
+  on.forEach(m => { if (!state.pings[m.name]) state.pings[m.name] = randPing(m.name === 'Mira'); });
+
+  // [预留扩展口：队友私信/通讯模块]
+  const row = (m, isOff) => `<div class="ark-unit${isOff ? ' off' : ''}" data-unit="${esc(m.name)}"><div class="ark-unit-top"><div><span style="color:var(--ark-hi);font-weight:bold;font-size:.96em;">${esc(m.name)}</span><span class="ark-unit-badge">${esc(m.badge || '外部关联')}</span></div><span class="ark-unit-ping">${isOff ? 'SIGNAL: --' : 'PING: ' + state.pings[m.name] + 'ms'}</span></div><div style="font-size:.78em;color:var(--ark-txt);margin-top:4px;">${esc(m.role)}</div></div>`;
+
+  return `${renderAnchorBox(hdr.ctx, present, false)}<div class="ark-sec"><span>PRESENT // 当前在场 (${on.length})</span><span style="cursor:pointer;font-size:.9em;color:var(--ark-dim);" id="arkReloadWb">[刷新档案]</span></div>${on.length ? on.map(m => row(m, false)).join('') : '<div class="ark-empty">当前独自行动，无在场队友。</div>'}<div class="ark-divider">OFF-SCENE // 未在场档案成员 (${off.length})</div>${off.length ? off.map(m => row(m, true)).join('') : '<div style="font-size:.8em;color:var(--ark-dim);text-align:center;padding:8px 0;">全员均在现场。</div>'}`;
+}
+
+function renderWorld(stat) {
+  const meta = readChatMeta(), pinSet = new Set(meta.pins);
+  const curTime = String(stat?.['时间'] || '');
   const curMonth = parseInt((curTime.match(/^\d{4}-(\d{1,2})/) || [])[1], 10) || 0;
-  const curDist = extractDistrict(latest.stat['当前位置']);
-  const meta = readChatMeta();
-  let dirty = false, mvuChanged = false;
+  const isRed = curMonth >= 5 && curMonth <= 10;
+  const normCh = ch => (ch === '暗网悬赏' ? '暗网频道' : (ch === '街区论坛' ? '网络论坛' : ch));
 
-  const rawFeed = latest.stat['资讯']
-    .filter(x => x && typeof x === 'object' && x['标题'])
-    .map(it => {
-      const nc = normalizeChannel(it['渠道']);
-      if (nc !== it['渠道']) { mvuChanged = true; return { ...it, 渠道: nc }; }
-      return it;
-    });
+  const ticker = isRed ? `<div class="ark-red-ticker"><span class="ark-red-tag">红季警示</span><div class="ark-red-vp"><span class="ark-red-track">${RED_MSG}　　　${RED_MSG}</span></div></div>` : '';
+  const modeBar = `<div class="ark-sec"><span>ANCHOR_FEED // ${curMonth ? curMonth + '月' : '赤港市'} · 信息流</span><div style="display:flex;gap:8px;"><span style="cursor:pointer;color:${state.feedMode === 'active' ? 'var(--ark-sys, var(--ark-acc))' : 'var(--ark-dim)'};" data-fmode="active">近期活跃</span><span style="cursor:pointer;color:${state.feedMode === 'archive' ? 'var(--ark-sys, var(--ark-acc))' : 'var(--ark-dim)'};" data-fmode="archive">归档(${meta.archive.length})</span></div></div>`;
+  const chips = `<div class="ark-chips"><button class="ark-chip${state.feedChannel === 'all' ? ' active' : ''}" data-fch="all">全部</button>${CHANNELS.map(c => `<button class="ark-chip${state.feedChannel === c ? ' active' : ''}" data-fch="${esc(c)}">${esc(c)}</button>`).join('')}</div>`;
 
-  // 若玩家删楼回退，自动清理高于当前楼层的抽卡与系列记录
-  if (latest.msgId !== null && meta.lastDrawMsgId > latest.msgId) {
-    for (const k of Object.keys(meta.drawn)) {
-      if (meta.drawn[k] > latest.msgId) delete meta.drawn[k];
-    }
-    for (const s of Object.keys(meta.series)) {
-      const h = meta.series[s];
-      if (h && Array.isArray(h.history)) {
-        h.history = h.history.filter(x => x.msgId <= latest.msgId);
-        if (!h.history.length) delete meta.series[s];
-        else {
-          const last = h.history[h.history.length - 1];
-          h.step = last.step; h.msgId = last.msgId;
-        }
-      } else if (h && h.msgId > latest.msgId) {
-        delete meta.series[s];
-      }
-    }
-    meta.lastDrawMsgId = latest.msgId;
-    dirty = true;
-  }
+  const sourceList = (state.feedMode === 'archive'
+    ? meta.archive
+    : (stat?.['资讯'] || []).filter(x => x?.['标题']).slice().reverse()
+  ).map(it => ({ ...it, 渠道: normCh(it['渠道']) }));
 
-  // 每个新楼层自动从静态库抽取写入 MVU /资讯（处于新鲜期，AI 可直接读取）
-  if (cachedStaticFeed.length && latest.msgId !== null && meta.lastDrawMsgId !== latest.msgId) {
-    meta.lastDrawMsgId = latest.msgId;
-    dirty = true;
-    // 开局第0层自动抽2~3条铺底；后续每轮随机抽 0~2 条
-    const drawCount = latest.msgId === 0
-      ? (Math.random() < 0.5 ? 2 : 3)
-      : Math.floor(Math.random() * 3);
+  const list = sourceList.filter(it => state.feedChannel === 'all' || it['渠道'] === state.feedChannel);
+  state._feedView = list;
 
-    const usedKeys = new Set([
-      ...rawFeed.map(itemKey),
-      ...meta.archive.map(itemKey),
-      ...Object.keys(meta.drawn)
-    ]);
-    const pickedSeriesThisTurn = new Set();
-
-    for (let d = 0; d < drawCount; d++) {
-      const candidates = cachedStaticFeed.filter(it => {
-        const k = itemKey(it);
-        if (usedKeys.has(k)) return false;
-        if (!matchMonth(it['月份'], curMonth)) return false;
-        if (it.series) {
-          if (pickedSeriesThisTurn.has(it.series)) return false;
-          const prog = meta.series[it.series];
-          const curStep = prog ? prog.step : 0;
-          const lastMsg = prog ? prog.msgId : -999;
-          if (it.step !== curStep + 1) return false;
-          if (curStep > 0 && (latest.msgId - lastMsg) < SERIES_GAP) return false;
-        }
-        return true;
-      }).map(it => ({
-        ...it,
-        _w: (curDist && it['区块'].includes(curDist)) ? 4 : (it['区块'] === '全城' ? 2 : 1)
-      }));
-
-      if (!candidates.length) break;
-      const chosen = pickWeighted(candidates);
-      const ck = itemKey(chosen);
-      usedKeys.add(ck);
-      meta.drawn[ck] = latest.msgId;
-      if (chosen.series) {
-        pickedSeriesThisTurn.add(chosen.series);
-        const prev = meta.series[chosen.series]?.history || [];
-        meta.series[chosen.series] = {
-          step: chosen.step,
-          msgId: latest.msgId,
-          history: [...prev, { step: chosen.step, msgId: latest.msgId }]
-        };
-      }
-      rawFeed.push({ 渠道: chosen['渠道'], 标题: chosen['标题'], 内容: chosen['内容'] });
-      mvuChanged = true;
-    }
-  }
-
-  // 超过 FEED_MAX (15条) 时，将最早且未锁定的条目移入归档
-  const kept = rawFeed.slice();
-  if (kept.length > FEED_MAX && latest.msgId !== null) {
-    const pinSet = new Set(meta.pins);
-    const moved = [];
-    while (kept.length > FEED_MAX) {
-      const dropIdx = kept.findIndex(it => !pinSet.has(itemKey(it)));
-      if (dropIdx === -1) break;
-      const removed = kept.splice(dropIdx, 1)[0];
-      moved.push({ 渠道: normalizeChannel(removed['渠道']), 标题: removed['标题'], 内容: removed['内容'] });
-    }
-    if (moved.length) {
-      const exist = new Set(meta.archive.map(itemKey));
-      moved.forEach(it => { if (!exist.has(itemKey(it))) { meta.archive.unshift(it); exist.add(itemKey(it)); } });
-      dirty = true;
-      mvuChanged = true;
-    }
-  }
-
-  if (mvuChanged && latest.msgId !== null && typeof replaceVariables === 'function') {
-    try {
-      replaceVariables({ ...latest.fullVars, stat_data: { ...latest.stat, 资讯: kept } }, { type: 'message', message_id: latest.msgId });
-    } catch (e) { console.warn('[特勤处终端] 资讯同步写入失败:', e); }
-  }
-  if (dirty) writeChatMeta(meta);
+  const cards = list.length ? list.map((it, idx) => {
+    const k = itemKey(it), p = pinSet.has(k), chCls = CH_CLASS[it['渠道']] || 'ch-forum';
+    const act = state.feedMode === 'archive'
+      ? `<button class="ark-lock-btn" data-restore="${idx}">恢复并锁定</button>`
+      : `<button class="ark-lock-btn${p ? ' on' : ''}" data-pinidx="${idx}">${p ? SVG_LOCK + '<span>LOCKED</span>' : SVG_UNLOCK + '<span>LOCK</span>'}</button>`;
+    return `<div class="ark-feed${p ? ' pinned' : ''}"><div class="ark-feed-head"><div><span class="ch-tag ${chCls}">${esc(it['渠道'])}</span></div><div>${act}</div></div><div style="color:var(--ark-hi);font-weight:bold;font-size:.9em;margin-bottom:4px;">${esc(it['标题'])}</div><div style="font-size:.82em;line-height:1.55;color:var(--ark-txt);">${esc(it['内容'])}</div></div>`;
+  }).join('') : `<div class="ark-empty">${state.feedMode === 'archive' ? `暂无归档（动态资讯超 ${FEED_MAX} 条后，最早未锁定条目自动移入此处）。` : '当前频道暂无资讯。'}</div>`;
+  return ticker + modeBar + chips + cards;
 }
 
-export function toggleFeedPin(item) {
-  const meta = readChatMeta();
-  const k = itemKey(item);
-  const idx = meta.pins.indexOf(k);
-  if (idx !== -1) {
-    meta.pins.splice(idx, 1);
+function renderThemeGroups(activeIdx, attr) {
+  return [{ key: 'mono', label: '单重点色' }, { key: 'multi', label: '多色' }, { key: 'light', label: '浅色' }].map(g => {
+    const items = THEMES.map((t, i) => ({ t, i })).filter(x => getThemeGroup(x.t.vars) === g.key);
+    if (!items.length) return '';
+    return `<div class="ark-theme-cat">${g.label}</div><div class="ark-theme-grid">` +
+      items.map(x => `<button class="ark-sw${activeIdx === x.i ? ' active' : ''}" ${attr}="${x.i}"><span class="ark-dot" style="background:${x.t.vars['--ark-acc']};border:1px solid ${x.t.vars['--ark-brd']};"></span><span>${esc(x.t.name)}</span></button>`).join('') + '</div>';
+  }).join('');
+}
+
+function renderSettings(cfg) {
+  const diag = state.diagnostics.length
+    ? state.diagnostics.map(d => `<div class="ark-diag${d.level === 'warn' ? ' warn' : ''}"><div style="font-weight:bold;color:${d.level === 'error' ? '#ff6b6b' : '#fbbf24'};">${d.level === 'error' ? '❌ ' : '⚠️ '}${esc(d.title)}</div><div style="color:var(--ark-dim);font-size:.88em;margin-top:2px;">路径：${esc(d.path)}</div><div style="margin-top:3px;">${esc(d.reason)}</div><div class="ark-diag-fix"><strong>修正建议：</strong>${esc(d.fix)}</div></div>`).join('') + '<div style="margin-bottom:14px;"><button class="ark-btn" id="arkCopyFix">[ 一键复制纠错提示词 ]</button></div>'
+    : '<div style="border:1px solid var(--ark-brd);padding:8px 10px;margin-bottom:14px;font-size:.8em;color:var(--ark-dim);">MVU STATUS: NORMAL // 最近一轮变量解析正常。</div>';
+  const pctT = Math.round(((cfg.termFontSize - 12) / 6) * 100);
+  const pctB = Math.round(((cfg.barFontSize - 0.85) / 0.8) * 100);
+  return `<div class="ark-sec"><span>MVU DIAGNOSTICS // 变量诊断</span></div>${diag}
+    <div class="ark-sec"><span>DISPLAY // 窗口与导航</span></div>
+    <div style="margin-bottom:8px;" class="ark-seg"><button id="arkVC" class="${cfg.viewMode === 'center' ? 'active' : ''}">居中模态</button><button id="arkVF" class="${cfg.viewMode === 'float' ? 'active' : ''}">自由浮窗</button><button id="arkVFull" class="${cfg.viewMode === 'full' ? 'active' : ''}">全屏面板</button></div>
+    <div style="margin-bottom:14px;" class="ark-seg"><button id="arkM5" class="${cfg.navMode !== 4 ? 'active' : ''}">底部 5 栏</button><button id="arkM4" class="${cfg.navMode === 4 ? 'active' : ''}">底部 4 栏 + 呼吸灯</button></div>
+    <div class="ark-sec"><span>IDENTITY // 干员警号</span></div>
+    <div style="display:flex;gap:6px;margin-bottom:14px;"><input type="text" class="ark-in" id="arkBadgeIn" value="${esc(cfg.badgeId)}" /><button class="ark-btn" id="arkRandBadge" style="flex-shrink:0;">随机</button></div>
+    <div class="ark-sec"><span>TYPOGRAPHY // 独立字号</span></div>
+    <div style="margin-bottom:10px;font-size:.84em;"><div style="display:flex;justify-content:space-between;color:var(--ark-dim);"><span>终端字号</span><span id="arkTfv" style="color:var(--ark-acc);">${cfg.termFontSize}px</span></div><input type="range" class="ark-range" id="arkTfs" style="--pct:${pctT}%;" min="12" max="18" step="1" value="${cfg.termFontSize}" /></div>
+    <div style="margin-bottom:14px;font-size:.84em;"><div style="display:flex;justify-content:space-between;color:var(--ark-dim);"><span>状态栏字号</span><span id="arkBfv" style="color:var(--ark-acc);">${Number(cfg.barFontSize).toFixed(2)}em</span></div><input type="range" class="ark-range" id="arkBfs" style="--pct:${pctB}%;" min="0.85" max="1.65" step="0.05" value="${cfg.barFontSize}" /></div>
+    <div class="ark-sec"><span>THEME // 配色方案 (${THEMES.length})</span><label class="ark-switch-lbl"><input type="checkbox" class="ark-switch" id="arkSyncChk" ${cfg.syncTheme ? 'checked' : ''} /><span>同步状态栏</span></label></div>
+    <div style="margin-bottom:12px;">${renderThemeGroups(cfg.termThemeIdx, 'data-tidx')}</div>
+    ${cfg.syncTheme ? '' : `<div class="ark-sec"><span>STATUS BAR // 状态栏独立配色</span></div><div>${renderThemeGroups(cfg.barThemeIdx, 'data-bidx')}</div>`}`;
+}
+
+function renderAll() {
+  if (!state.isOpen) return;
+  const cfg = loadCfg(), { stat } = getLatestStatData(), hdr = getLatestHeaderInfo();
+  const body = doc.getElementById('arkTermBody');
+  if (!body) return;
+  renderNav(); updateAlerts();
+  if (state.tab === 'home') body.innerHTML = renderHome(stat, hdr, cfg);
+  else if (state.tab === 'missions') body.innerHTML = renderMissions(stat);
+  else if (state.tab === 'squad') body.innerHTML = renderSquad(stat, hdr);
+  else if (state.tab === 'world') body.innerHTML = renderWorld(stat);
+  else body.innerHTML = renderSettings(cfg);
+
+  body.querySelectorAll('[data-jump]').forEach(el => el.addEventListener('click', () => { state.tab = el.dataset.jump; renderAll(); }));
+  doc.getElementById('arkReloadWb')?.addEventListener('click', async () => { await ensureWB(true); rollPings(); renderAll(); popToast('info', '已重新扫描世界书档案'); });
+  body.querySelectorAll('[data-fmode]').forEach(b => b.addEventListener('click', () => { state.feedMode = b.dataset.fmode; renderAll(); }));
+  body.querySelectorAll('[data-fch]').forEach(b => b.addEventListener('click', () => { state.feedChannel = b.dataset.fch; renderAll(); }));
+  body.querySelectorAll('[data-pinidx]').forEach(b => b.addEventListener('click', () => {
+    const it = state._feedView[parseInt(b.dataset.pinidx, 10)];
+    if (it) { toggleFeedPin(it); renderAll(); }
+  }));
+  body.querySelectorAll('[data-restore]').forEach(b => b.addEventListener('click', () => {
+    const item = state._feedView[parseInt(b.dataset.restore, 10)], cur = getLatestStatData();
+    if (!item || !cur.stat || cur.msgId === null || typeof replaceVariables !== 'function') return;
+    const meta = readChatMeta(), k = itemKey(item);
+    if (!meta.pins.includes(k)) meta.pins.push(k);
+    meta.archive = meta.archive.filter(x => itemKey(x) !== k);
     writeChatMeta(meta);
-    return false;
-  }
-  meta.pins.push(k);
-  writeChatMeta(meta);
-  return true;
+    const list = (cur.stat['资讯'] || []).slice();
+    list.push({ 渠道: item['渠道'], 标题: item['标题'], 内容: item['内容'] });
+    replaceVariables({ ...cur.fullVars, stat_data: { ...cur.stat, 资讯: list } }, { type: 'message', message_id: cur.msgId });
+    popToast('success', '已恢复并锁定，AI 将重新记住该资讯');
+    state.feedMode = 'active'; renderAll();
+  }));
+
+  doc.getElementById('arkVC')?.addEventListener('click', () => { cfg.viewMode = 'center'; saveCfg(cfg); applyViewMode('center'); renderAll(); });
+  doc.getElementById('arkVF')?.addEventListener('click', () => { cfg.viewMode = 'float'; saveCfg(cfg); applyViewMode('float'); renderAll(); });
+  doc.getElementById('arkVFull')?.addEventListener('click', () => { cfg.viewMode = 'full'; saveCfg(cfg); applyViewMode('full'); renderAll(); });
+  doc.getElementById('arkM5')?.addEventListener('click', () => { cfg.navMode = 5; saveCfg(cfg); renderAll(); });
+  doc.getElementById('arkM4')?.addEventListener('click', () => { cfg.navMode = 4; saveCfg(cfg); renderAll(); });
+  doc.getElementById('arkBadgeIn')?.addEventListener('input', e => { cfg.badgeId = e.target.value.trim().toUpperCase() || 'PSB-87-0000'; saveCfg(cfg); });
+  doc.getElementById('arkRandBadge')?.addEventListener('click', () => { cfg.badgeId = `PSB-${Math.floor(Math.random() * 10) + 78}-${Math.floor(Math.random() * 9000) + 1000}`; saveCfg(cfg); renderAll(); });
+  doc.getElementById('arkTfs')?.addEventListener('input', e => {
+    cfg.termFontSize = parseInt(e.target.value, 10);
+    e.target.style.setProperty('--pct', Math.round(((cfg.termFontSize - 12) / 6) * 100) + '%');
+    doc.getElementById('arkTfv').textContent = cfg.termFontSize + 'px';
+    saveCfg(cfg); applyThemeAndFont();
+  });
+  doc.getElementById('arkBfs')?.addEventListener('input', e => {
+    cfg.barFontSize = parseFloat(e.target.value);
+    e.target.style.setProperty('--pct', Math.round(((cfg.barFontSize - 0.85) / 0.8) * 100) + '%');
+    doc.getElementById('arkBfv').textContent = cfg.barFontSize.toFixed(2) + 'em';
+    saveCfg(cfg);
+  });
+  doc.getElementById('arkSyncChk')?.addEventListener('change', e => { cfg.syncTheme = e.target.checked; if (cfg.syncTheme) cfg.barThemeIdx = cfg.termThemeIdx; saveCfg(cfg); renderAll(); });
+  body.querySelectorAll('[data-tidx]').forEach(sw => sw.addEventListener('click', () => { cfg.termThemeIdx = parseInt(sw.dataset.tidx, 10); if (cfg.syncTheme) cfg.barThemeIdx = cfg.termThemeIdx; saveCfg(cfg); applyThemeAndFont(); renderAll(); }));
+  body.querySelectorAll('[data-bidx]').forEach(sw => sw.addEventListener('click', () => { cfg.barThemeIdx = parseInt(sw.dataset.bidx, 10); saveCfg(cfg); renderAll(); }));
+  doc.getElementById('arkCopyFix')?.addEventListener('click', e => {
+    const hints = [...new Set(state.diagnostics.map(d => d.promptHint))];
+    const txt = '请按规则修正上一轮变量输出：\n' + hints.map((h, i) => `${i + 1}. ${h}`).join('\n');
+    const clip = topWin.navigator?.clipboard || navigator?.clipboard;
+    if (clip?.writeText) clip.writeText(txt).catch(() => {});
+    else { const ta = doc.createElement('textarea'); ta.value = txt; doc.body.appendChild(ta); ta.select(); try { doc.execCommand('copy'); } catch {} ta.remove(); }
+    e.target.textContent = '[ 已复制纠错提示词 ✓ ]';
+    setTimeout(() => { if (e.target) e.target.textContent = '[ 一键复制纠错提示词 ]'; }, 1800);
+  });
 }
 
-const getOrder = e => (typeof e?.position?.order === 'number' ? e.position.order : (e?.order ?? e?.insertion_order ?? -1));
-const isEnabled = e => (e?.enabled !== undefined ? !!e.enabled : !e?.disable);
+function mount() {
+  if (!doc || !doc.body) return;
+  ['ark-term-style', 'ark-term-fab', 'ark-term-mask', 'ark-term-backdrop'].forEach(id => doc.getElementById(id)?.remove());
+  doc.querySelectorAll('body > .ark-fab').forEach(el => el.remove());
 
-export async function loadWorldbookData() {
-  const res = { roster: [], staticFeed: [], isUT: false };
-  if (typeof getCharWorldbookNames !== 'function' || typeof getWorldbook !== 'function') return res;
-  try {
-    const namesObj = getCharWorldbookNames('current');
-    const wbNames = typeof namesObj === 'string'
-      ? [namesObj]
-      : [namesObj?.primary, ...(Array.isArray(namesObj?.additional) ? namesObj.additional : [])].filter(Boolean);
+  const styleEl = doc.createElement('style');
+  styleEl.id = 'ark-term-style';
+  styleEl.textContent = TERMINAL_CSS + '\n' + FIX_CSS;
+  doc.head.appendChild(styleEl);
 
-    let entries = [];
-    for (const n of wbNames) {
-      const list = await getWorldbook(n);
-      if (Array.isArray(list)) entries = entries.concat(list);
-    }
+  const fab = doc.createElement('div');
+  fab.id = 'ark-term-fab';
+  fab.className = 'ark-fab';
+  fab.setAttribute('role', 'button');
+  fab.setAttribute('tabindex', '0');
+  fab.innerHTML = '<span class="ark-fab-dot" id="arkFabDot"></span><span class="ark-fab-m">PSB</span><span class="ark-fab-s">TERM</span>';
+  doc.body.appendChild(fab);
 
-    let startOrd = 90, endOrd = 110;
-    entries.forEach(e => {
-      const c = String(e.content || '');
-      const nm = String(e.name || e.comment || '');
-      if (c.includes('<bio:主要角色>')) startOrd = getOrder(e);
-      if (c.includes('</bio:主要角色>')) endOrd = getOrder(e);
-      if (isEnabled(e) && (c.includes('<role:i_am_ut>') || nm.includes('user的ut合理化'))) res.isUT = true;
-    });
+  const mask = doc.createElement('div');
+  mask.id = 'ark-term-mask';
+  mask.innerHTML = '<div id="ark-term-shell"><div class="ark-scan"></div><div id="ark-boot-overlay"></div><div class="ark-top" id="arkDragBar"><div class="ark-top-title">Ark Harbor Public Safety Bureau</div><div class="ark-top-acts"><button class="ark-ibtn" id="arkTopSysBtn" style="display:none;"><span class="ark-led-orb ok" id="arkTopLed"></span><span>SYS</span></button><button class="ark-ibtn" id="arkCloseBtn">[×]</button></div></div><div class="ark-body" id="arkTermBody"></div><div class="ark-nav" id="arkTermNav"></div><div id="ark-resize-grip"></div></div>';
+  // 遮罩挂到 html 根节点，而不是 body：避免 body 的高度、transform 或滚动状态
+  // 改变 position:fixed 的定位参照，导致居中面板只落在屏幕的一部分。
+  doc.documentElement.appendChild(mask);
 
-    entries.forEach(e => {
-      const nm = String(e.name || e.comment || '');
-      const content = String(e.content || '');
-      const ord = getOrder(e);
-
-      if (isEnabled(e) && ((ord > startOrd && ord < endOrd) || nm.startsWith('主要角色-'))) {
-        const em = content.match(/<entry\s+name=["']([^"']+)["']>/i);
-        const charName = em ? em[1].trim() : nm.replace(/^主要角色-/, '').trim();
-        if (charName) {
-          let badge = (content.match(/警号\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim() || '';
-          if (!badge || badge === '无' || badge.startsWith('（') || badge.startsWith('(')) badge = '';
-          const role = (content.match(/队内定位\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim()
-            || (content.match(/身份\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim() || '未登记定位';
-          res.roster.push({ name: charName, badge, role, order: ord });
-        }
-      }
-
-      if (nm.includes('赤港资讯库')) {
-        content.split(/^---+$/m).forEach(b => {
-          const t = b.trim();
-          if (!t) return;
-          const rawCh = (t.match(/渠道\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim();
-          const ch = normalizeChannel(rawCh);
-          const sr = (t.match(/系列\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim() || '';
-          let series = '', step = 1;
-          if (sr) {
-            const sm = sr.match(/^(.+?)[-#_/\s]+(\d+)$/);
-            if (sm) { series = sm[1].trim(); step = parseInt(sm[2], 10) || 1; }
-            else { series = sr; step = 1; }
-          }
-          const mo = (t.match(/月份\s*[:：]\s*([^\r\n]+)/) || [])[1];
-          const di = (t.match(/区块\s*[:：]\s*([^\r\n]+)/) || [])[1];
-          const ti = (t.match(/标题\s*[:：]\s*([^\r\n]+)/) || [])[1];
-          const co = (t.match(/内容\s*[:：]\s*([\s\S]+)/) || [])[1];
-          if (ch && ti && co) {
-            res.staticFeed.push({
-              渠道: ch, 月份: (mo || '全年').trim(), 区块: (di || '全城').trim(),
-              标题: ti.trim(), 内容: co.trim(), series, step, isStatic: true
-            });
-          }
-        });
-      }
-    });
-    res.roster.sort((a, b) => a.order - b.order);
-    cachedStaticFeed = res.staticFeed;
-  } catch (e) { console.warn('[特勤处终端] 读取世界书失败:', e); }
-  return res;
-}
-
-export function matchMonth(rule, m) {
-  if (!rule || rule === '全年' || !m) return true;
-  if (rule.includes('-')) {
-    const [a, b] = rule.split('-').map(x => parseInt(x, 10));
-    if (!isNaN(a) && !isNaN(b)) return a <= b ? (m >= a && m <= b) : (m >= a || m <= b);
+  // 按当前可视视口同步遮罩的位置和尺寸。
+  function syncViewport() {
+    const { vw, vh, left, top } = getViewport();
+    mask.style.setProperty('position', 'fixed', 'important');
+    mask.style.setProperty('top', top + 'px', 'important');
+    mask.style.setProperty('left', left + 'px', 'important');
+    mask.style.setProperty('right', 'auto', 'important');
+    mask.style.setProperty('bottom', 'auto', 'important');
+    mask.style.setProperty('inset', 'auto', 'important');
+    mask.style.setProperty('width', vw + 'px', 'important');
+    mask.style.setProperty('height', vh + 'px', 'important');
+    mask.style.setProperty('max-width', 'none', 'important');
+    mask.style.setProperty('max-height', 'none', 'important');
+    mask.style.setProperty('box-sizing', 'border-box', 'important');
   }
-  return rule.split(/[,，、\s]+/).map(x => parseInt(x, 10)).includes(m);
-}
+  state._syncViewport = syncViewport;
+  syncViewport();
 
-export function extractDistrict(loc) {
-  const s = String(loc || '');
-  if (s.includes('北立区') || s.includes('新区')) return '北立区';
-  const m = s.match(/([A-E])区/i);
-  return m ? (m[1].toUpperCase() + '区') : '';
-}
+  const handleViewportChange = () => {
+    syncViewport();
+    place();
+    if (loadCfg().viewMode === 'float') {
+      const { vw, vh } = getViewport();
+      const maxW = Math.max(1, vw - 16), maxH = Math.max(1, vh - 16);
+      const minW = Math.min(vw * 0.45, maxW), minH = Math.min(vh * 0.35, maxH);
+      const rc = sh.getBoundingClientRect();
+      const w = clamp(rc.width, minW, maxW), h = clamp(rc.height, minH, maxH);
+      sh.style.setProperty('min-width', minW + 'px', 'important');
+      sh.style.setProperty('min-height', minH + 'px', 'important');
+      sh.style.setProperty('max-width', maxW + 'px', 'important');
+      sh.style.setProperty('max-height', maxH + 'px', 'important');
+      sh.style.setProperty('width', w + 'px', 'important');
+      sh.style.setProperty('height', h + 'px', 'important');
+      sh.style.left = clamp(sh.offsetLeft, 0, Math.max(0, vw - w)) + 'px';
+      sh.style.top = clamp(sh.offsetTop, 0, Math.max(0, vh - h)) + 'px';
+    }
+  };
 
-export function auditMessage(msg) {
-  const out = [];
-  if (!msg) return out;
-  const add = (level, title, path, reason, fix, promptHint) => out.push({ level, title, path, reason, fix, promptHint });
+  mask.addEventListener('click', e => { if (e.target === mask) closeTerminal(); });
+  doc.getElementById('ark-boot-overlay')?.addEventListener('click', skipBoot);
+  doc.getElementById('arkCloseBtn')?.addEventListener('click', closeTerminal);
+  doc.getElementById('arkTopSysBtn')?.addEventListener('click', () => { state.tab = 'settings'; renderAll(); });
 
-  if (/<status_ark>[\s\S]*?<OBJ>[\s\S]*?<\/status_ark>/i.test(msg)) {
-    add('warn', '状态栏残留旧版 <OBJ>', '<status_ark>', '顶部多输出了旧版 <OBJ>，略微浪费 Token。',
-      '一般不影响显示，可提醒 AI 顶部只需输出 [[ID=... | CTX=...]]。', '顶部 <status_ark> 只输出 [[ID=... | CTX=...]]，不要写 <OBJ>。');
-  }
-  const pm = msg.match(/<JSONPatch>([\s\S]*?)<\/JSONPatch>/i);
-  if (!pm) return out;
-  let patch;
-  try { patch = JSON.parse(pm[1]); if (!Array.isArray(patch)) throw 0; }
-  catch {
-    add('error', 'JSONPatch 解析失败', '<JSONPatch>', '语法错误（多尾逗号、漏引号或括号未闭合），本轮变量未更新。',
-      '建议重 Roll，或编辑末尾 <JSONPatch> 修好语法后点“重新处理变量”。', '上一轮 <JSONPatch> JSON 语法有误，请按标准 JSON 数组重新输出。');
-    return out;
-  }
+  const sh = doc.getElementById('ark-term-shell'), dBar = doc.getElementById('arkDragBar'), grip = doc.getElementById('ark-resize-grip');
+  let wd = null, wr = null;
+  dBar?.addEventListener('pointerdown', e => {
+    if (loadCfg().viewMode !== 'float' || e.target.closest('button')) return;
+    // 将缩放支点固定在手指按下的位置：预览进入/退出时，手指锚点不会跟着窗口边缘跳动。
+    const startRect = sh.getBoundingClientRect();
+    const anchorX = clamp(e.clientX - startRect.left, 0, sh.offsetWidth);
+    const anchorY = clamp(e.clientY - startRect.top, 0, sh.offsetHeight);
+    sh.style.setProperty('--ark-tuck-origin', `${anchorX}px ${anchorY}px`);
+    wd = { pointerId: e.pointerId, sx: e.clientX, sy: e.clientY, l: sh.offsetLeft, t: sh.offsetTop, moved: false, previewing: false, anchorX, anchorY };
+    try { dBar.setPointerCapture(e.pointerId); } catch {}
+  });
+  dBar?.addEventListener('pointermove', e => {
+    if (!wd || wd.pointerId !== e.pointerId) return;
+    const dx = e.clientX - wd.sx, dy = e.clientY - wd.sy;
+    if (Math.hypot(dx, dy) > 3) wd.moved = true;
+    const { vw, vh } = getViewport();
+    const layoutW = sh.offsetWidth;
+    const layoutH = sh.offsetHeight;
+    // 拖动时允许最多 24px 越过视口边缘，避免边缘 clamp 产生“吸住”的手感。
+    // 松手时若没有触发角落收起，再把窗口安全地放回可视范围。
+    const overshoot = 24;
+    const left = clamp(wd.l + dx, -overshoot, Math.max(-overshoot, vw - layoutW + overshoot));
+    const top = clamp(wd.t + dy, -overshoot, Math.max(-overshoot, vh - layoutH + overshoot));
+    sh.style.left = left + 'px';
+    sh.style.top = top + 'px';
 
-  let lastRank = 0, orderWarned = false;
-  const rankMap = { add: 1, replace: 2, remove: 3 };
-  patch.forEach((c, i) => {
-    if (!c || typeof c !== 'object' || typeof c.op !== 'string' || typeof c.path !== 'string') {
-      return add('error', '指令结构不合法', '#' + i, '缺少 op 或 path。', '修正该条目或重 Roll。', 'JSONPatch 每项必须包含 op 与 path。');
-    }
-    const { op, path, value: v } = c;
-    const r = rankMap[op] || 2;
-    if (r < lastRank && !orderWarned) {
-      orderWarned = true;
-      add('warn', 'Patch 顺序不规范', path, '未遵循先 add、后 replace、最后 remove 的顺序。',
-        '若同数组同时增删可能删错索引，请核对任务项。', 'JSONPatch 请严格按先 add、后 replace、最后 remove 排序。');
-    }
-    lastRank = Math.max(lastRank, r);
-
-    if (path === '/时间' && !TIME_RE.test(v || '')) {
-      add('warn', '时间格式未补零', '/时间', `当前为 "${v}"，不符合 YYYY-MM-DD HH:mm。`,
-        '建议手动改为补零格式（如 2087-06-14 01:18）。', '/时间 必须严格补零为 YYYY-MM-DD HH:mm。');
-    }
-    if (path === '/在场人员' && (!Array.isArray(v) || v.some(x => typeof x !== 'string'))) {
-      add('warn', '在场人员格式错误', '/在场人员', '应为纯字符串数组。', '改为 ["姓名"]，独处写 []。', '/在场人员 必须为纯字符串数组。');
-    }
-    if (op === 'add' && path.endsWith('/物证与线索/-') && (!v || typeof v['物证名'] !== 'string' || typeof v['发现地点'] !== 'string' || typeof v['状态'] !== 'string')) {
-      add('error', '新增物证缺字段', path, '缺少 物证名、发现地点 或 状态。', '在末尾 JSONPatch 补全三字段或让 AI 补写。', '新增物证必须含 物证名、发现地点、状态 三字段。');
-    }
-    if (op === 'add' && path.endsWith('/task_list/-') && (!v || typeof v.task !== 'string' || !Array.isArray(v.items))) {
-      add('error', '新增阶段结构不全', path, '缺少 task 名称或 items 数组。', '补全 task 与 items 结构或重 Roll。', '新增阶段必须含 task 和 items 数组。');
-    }
-    if (op === 'add' && path.endsWith('/items/-') && (!v || typeof v['目标地点'] !== 'string' || typeof v['行动内容'] !== 'string')) {
-      add('error', '新增行动缺字段', path, '缺少 目标地点 或 行动内容。', '补全字段，否则折叠任务栏不显示。', '新增行动必须含 目标地点 与 行动内容。');
-    }
-    if (op === 'add' && (path === '/资讯/-' || path === '/资讯')) {
-      if (!v || typeof v['渠道'] !== 'string' || typeof v['标题'] !== 'string' || typeof v['内容'] !== 'string') {
-        add('error', '新增资讯缺字段', path, '缺少 渠道、标题 或 内容。', '补全三字段，否则终端将忽略该条。', '新增 /资讯/- 必须含 渠道、标题、内容 三字段。');
-      } else if (!CHANNELS.includes(normalizeChannel(v['渠道']))) {
-        add('warn', '资讯渠道不在白名单', path, `未知渠道 "${v['渠道']}"。`, `合法渠道：${CHANNELS.join(' / ')}。`, `/资讯 渠道仅限：${CHANNELS.join('、')}。`);
-      }
-    }
-    if (op === 'remove' && path.startsWith('/资讯/')) {
-      add('warn', 'AI 手动删除了旧资讯', path, '超限自动归档由前端接管，AI 不应 remove /资讯。', '可提醒 AI 勿删除 /资讯。', '严禁对 /资讯 使用 remove。');
+    // 只使用未缩放布局坐标判断角落区域。缩小感应区，不做吸附或自动位移。
+    const rightGap = vw - left - layoutW;
+    const bottomGap = vh - top - layoutH;
+    const sensor = 22;
+    const nearLeft = left <= sensor;
+    const nearRight = rightGap <= sensor;
+    const nearTop = top <= sensor;
+    const nearBottom = bottomGap <= sensor;
+    const atCorner = (nearTop || nearBottom) && (nearLeft || nearRight);
+    if (atCorner && !wd.previewing) {
+      // 缩放始终围绕 pointerdown 时的手指落点，不随进入哪个角落切换支点。
+      sh.classList.add('ark-corner-preview');
+      wd.previewing = true;
+    } else if (!atCorner && wd.previewing) {
+      sh.classList.remove('ark-corner-preview');
+      wd.previewing = false;
     }
   });
-  return out;
+  const finishFloatDrag = e => {
+    if (!wd || wd.pointerId !== e.pointerId) return;
+    const drag = wd;
+    wd = null;
+    try { dBar.releasePointerCapture(e.pointerId); } catch {}
+    if (!drag.moved || e.type !== 'pointerup' || loadCfg().viewMode !== 'float') {
+      sh.classList.remove('ark-corner-preview');
+      return;
+    }
+
+    // 拖到任意屏幕角落仍然关闭弹窗；只隐藏弹窗，不改变悬浮球的位置。
+    const vp = getViewport();
+    const layoutLeft = sh.offsetLeft;
+    const layoutTop = sh.offsetTop;
+    const layoutW = sh.offsetWidth;
+    const layoutH = sh.offsetHeight;
+    const leftGap = layoutLeft;
+    const rightGap = vp.vw - layoutLeft - layoutW;
+    const topGap = layoutTop;
+    const bottomGap = vp.vh - layoutTop - layoutH;
+    const cornerThreshold = 22;
+    const nearLeft = leftGap <= cornerThreshold;
+    const nearRight = rightGap <= cornerThreshold;
+    const nearTop = topGap <= cornerThreshold;
+    const nearBottom = bottomGap <= cornerThreshold;
+    const atCorner = (nearTop || nearBottom) && (nearLeft || nearRight);
+    if (!atCorner) {
+      sh.classList.remove('ark-corner-preview');
+      sh.style.left = clamp(layoutLeft, 0, Math.max(0, vp.vw - layoutW)) + 'px';
+      sh.style.top = clamp(layoutTop, 0, Math.max(0, vp.vh - layoutH)) + 'px';
+      return;
+    }
+
+    // 在动画开始前保存面板的真实尺寸和位置；scale 动画会改变视觉边界，不能等收起后再读取。
+    // offsetWidth/Height 读取布局尺寸，不受动画 transform 影响。
+    saveFloatSize(layoutW, layoutH);
+    saveFloatPos(layoutLeft, layoutTop);
+    state._skipFloatSaveOnClose = true;
+    // 收起动画沿用拖动开始时的手指锚点，避免松手时再次改变缩放支点。
+    sh.style.setProperty('--ark-tuck-x', nearLeft ? '-7px' : '7px');
+    sh.style.setProperty('--ark-tuck-y', nearTop ? '-5px' : '5px');
+    sh.classList.add('ark-corner-tucking');
+    let finished = false;
+    const finishOnce = () => {
+      if (finished) return;
+      finished = true;
+      sh.removeEventListener('transitionend', onEnd);
+      closeTerminal();
+      fab.setAttribute('data-tucked', '1');
+    };
+    const onEnd = ev => {
+      if (ev.target === sh && ev.propertyName === 'transform') finishOnce();
+    };
+    sh.addEventListener('transitionend', onEnd);
+    topWin.setTimeout(finishOnce, 360);
+  };
+  dBar?.addEventListener('pointerup', finishFloatDrag);
+  dBar?.addEventListener('pointercancel', e => { if (wd?.pointerId === e.pointerId) { wd = null; sh.classList.remove('ark-corner-preview'); } });
+  grip?.addEventListener('pointerdown', e => {
+    if (loadCfg().viewMode !== 'float') return;
+    const rc = sh.getBoundingClientRect(); wr = { sx: e.clientX, sy: e.clientY, w: rc.width, h: rc.height };
+    try { grip.setPointerCapture(e.pointerId); } catch {}
+    e.stopPropagation();
+  });
+  grip?.addEventListener('pointermove', e => {
+    if (!wr) return;
+    const { vw, vh } = getViewport();
+    const maxW = Math.max(1, vw - 16), maxH = Math.max(1, vh - 16);
+    const minW = Math.min(vw * 0.45, maxW), minH = Math.min(vh * 0.35, maxH);
+    let left = sh.offsetLeft, top = sh.offsetTop;
+    // 确保窗口右侧/底部有足够空间容纳 35% 的最小高度。
+    left = clamp(left, 0, Math.max(0, vw - minW - 8));
+    top = clamp(top, 0, Math.max(0, vh - minH - 8));
+    sh.style.left = left + 'px';
+    sh.style.top = top + 'px';
+    const availableW = Math.max(minW, Math.min(maxW, vw - left - 8));
+    const availableH = Math.max(minH, Math.min(maxH, vh - top - 8));
+    sh.style.setProperty('min-width', minW + 'px', 'important');
+    sh.style.setProperty('min-height', minH + 'px', 'important');
+    sh.style.setProperty('max-width', maxW + 'px', 'important');
+    sh.style.setProperty('max-height', maxH + 'px', 'important');
+    sh.style.setProperty('width', clamp(wr.w + e.clientX - wr.sx, minW, availableW) + 'px', 'important');
+    sh.style.setProperty('height', clamp(wr.h + e.clientY - wr.sy, minH, availableH) + 'px', 'important');
+  });
+  const finishFloatResize = () => {
+    if (!wr) return;
+    const rect = sh.getBoundingClientRect();
+    saveFloatSize(sh.offsetWidth || rect.width, sh.offsetHeight || rect.height);
+    wr = null;
+  };
+  grip?.addEventListener('pointerup', finishFloatResize);
+  grip?.addEventListener('pointercancel', finishFloatResize);
+
+  // 悬浮球：位置独立保存；收起弹窗不会改变悬浮球位置
+  let curLeft = 0, curTop = 220, tuckTimer = null;
+  function getBounds() {
+    const { vw, vh } = getViewport();
+    return { maxW: Math.max(vw - W, 0), maxH: Math.max(vh - H, 60) };
+  }
+  function cancelTuck() {
+    clearTimeout(tuckTimer); tuckTimer = null;
+    fab.setAttribute('data-tucked', '0');
+  }
+  function scheduleTuck(ms = 10000) {
+    cancelTuck();
+    const edge = fab.getAttribute('data-edge');
+    if (state.isOpen || (edge !== 'left' && edge !== 'right')) return;
+    if (ms <= 200) {
+      fab.setAttribute('data-tucked', '1');
+      return;
+    }
+    tuckTimer = setTimeout(() => {
+      const curEdge = fab.getAttribute('data-edge');
+      if (!state.isOpen && (curEdge === 'left' || curEdge === 'right')) {
+        fab.setAttribute('data-tucked', '1');
+      }
+    }, ms);
+  }
+  state._cancelTuck = cancelTuck;
+  state._scheduleTuck = scheduleTuck;
+
+  function applyBallPos(nx, ny, snap) {
+    const { maxW, maxH } = getBounds();
+    curLeft = clamp(nx, 0, maxW);
+    curTop = clamp(ny, 16, Math.max(maxH - 16, 16));
+    if (snap) {
+      if (curLeft <= EDGE) { curLeft = 0; fab.setAttribute('data-edge', 'left'); }
+      else if (curLeft >= maxW - EDGE) { curLeft = maxW; fab.setAttribute('data-edge', 'right'); }
+      else { fab.setAttribute('data-edge', 'none'); }
+    }
+    fab.style.setProperty('left', curLeft + 'px', 'important');
+    fab.style.setProperty('top', curTop + 'px', 'important');
+  }
+
+  function place() {
+    syncViewport();
+    const pos = readPos(), { maxW, maxH } = getBounds();
+    applyBallPos(pos.x * maxW, pos.y * maxH, true);
+    scheduleTuck(10000);
+  }
+
+  let start = null, dragged = false, thresh = 6;
+  fab.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    state._openFromTucked = fab.getAttribute('data-tucked') === '1';
+    state._tuckedBallRect = state._openFromTucked ? fab.getBoundingClientRect() : null;
+    cancelTuck();
+    thresh = e.pointerType === 'mouse' ? 3 : 5;
+    start = { x: e.clientX, y: e.clientY, l: curLeft, t: curTop };
+    dragged = false;
+    try { fab.setPointerCapture(e.pointerId); } catch {}
+  });
+  fab.addEventListener('pointermove', e => {
+    if (!start) return;
+    const dx = e.clientX - start.x, dy = e.clientY - start.y;
+    if (!dragged && Math.hypot(dx, dy) < thresh) return;
+    dragged = true;
+    state._openFromTucked = false;
+    state._tuckedBallRect = null;
+    fab.classList.add('ark-drag');
+    fab.setAttribute('data-edge', 'none');
+    applyBallPos(start.l + dx, start.t + dy, false);
+  });
+  function endDrag(e) {
+    if (!start) return;
+    start = null;
+    fab.classList.remove('ark-drag');
+    try { fab.releasePointerCapture(e.pointerId); } catch {}
+    if (!dragged) {
+      if (e.type !== 'pointerup') {
+        // pointercancel 不应触发打开；清理本次按下时缓存的展开锚点。
+        state._openFromTucked = false;
+        state._tuckedBallRect = null;
+        scheduleTuck(10000);
+      }
+      // 统一由 click 事件打开终端，避免触屏 pointerup 与合成 click
+      // 重复触发 openTerminal，造成第一次无响应或连续闪烁。
+      return;
+    }
+    applyBallPos(curLeft, curTop, true);
+    const { maxW, maxH } = getBounds();
+    savePos({ x: curLeft / Math.max(maxW, 1), y: curTop / Math.max(maxH, 1) });
+    // 手动拖到侧边松手 → 立刻收成半透明半圆！
+    scheduleTuck(80);
+  }
+  fab.addEventListener('pointerup', endDrag);
+  fab.addEventListener('pointercancel', endDrag);
+  fab.addEventListener('click', () => {
+    if (dragged) { dragged = false; return; }
+    openTerminal();
+  });
+
+  const pingTimer = setInterval(() => {
+    if (!state.isOpen || state.isUT) return;
+    state.netPing = Math.max(4, state.netPing + Math.floor(Math.random() * 9) - 4);
+    doc.querySelectorAll('.ark-live-ping').forEach(el => { el.textContent = `PING: ${state.netPing}ms`; });
+  }, 3500);
+
+  place(); applyThemeAndFont(); updateAlerts(); ensureWB(false);
+  topWin.addEventListener('resize', handleViewportChange);
+  topWin.visualViewport?.addEventListener('resize', handleViewportChange);
+  topWin.visualViewport?.addEventListener('scroll', syncViewport);
+  window.addEventListener('pagehide', () => {
+    cancelTuck();
+    clearInterval(pingTimer);
+    topWin.removeEventListener('resize', handleViewportChange);
+    topWin.visualViewport?.removeEventListener('resize', handleViewportChange);
+    topWin.visualViewport?.removeEventListener('scroll', syncViewport);
+    ['ark-term-style', 'ark-term-fab', 'ark-term-mask'].forEach(id => doc.getElementById(id)?.remove());
+  });
+}
+
+if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', mount);
+else mount();
+
+if (typeof eventOn === 'function') {
+  eventOn('mag_command_parsed', (v, c, msg) => {
+    state.diagnostics = auditMessage(msg);
+    updateAlerts();
+    const errs = state.diagnostics.filter(d => d.level === 'error').length;
+    const warns = state.diagnostics.filter(d => d.level === 'warn').length;
+    if (errs) popToast('error', `❌ 发现 ${errs} 处结构错误，点开悬浮球直接查看建议`);
+    else if (warns) popToast('warning', `⚠️ 发现 ${warns} 处不规范，点开悬浮球查看详情`);
+    if (state.isOpen) renderAll();
+  });
+  eventOn('mag_variable_update_ended', () => { syncAndTrimFeed(); if (state.isOpen) renderAll(); });
+  eventOn('mag_variable_initialized', () => { syncAndTrimFeed(); if (state.isOpen) renderAll(); });
+  eventOn('ark_config_changed', () => { applyThemeAndFont(); if (state.isOpen) renderAll(); });
+  if (typeof tavern_events !== 'undefined') {
+    ['CHAT_CHANGED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED', 'MESSAGE_EDITED'].forEach(ev => {
+      if (tavern_events[ev]) eventOn(tavern_events[ev], () => { if (ev === 'CHAT_CHANGED') { state.diagnostics = []; state.wbLoaded = false; } updateAlerts(); if (state.isOpen) renderAll(); });
+    });
+  }
 }
