@@ -2,12 +2,16 @@ import { pWin } from './themes.js';
 
 export const META_MARK = '$__META_EXTENSIBLE__$';
 export const FEED_MAX = 15;
+// 同系列两条之间的最小楼层差（3 = 至少隔开2轮对话后才可能抽到下一集）
+export const SERIES_GAP = 3;
 export const CHANNELS = ['内网通报', '官方公告', '新闻电台', '同城招聘', '网络论坛', '娱乐资讯', '暗网悬赏'];
 export const CH_CLASS = {
   '内网通报': 'ch-intranet', '官方公告': 'ch-official', '新闻电台': 'ch-radio',
   '同城招聘': 'ch-jobs', '网络论坛': 'ch-forum', '娱乐资讯': 'ch-ent', '暗网悬赏': 'ch-darknet'
 };
 const TIME_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
+
+let cachedStaticFeed = [];
 
 export function esc(s) {
   return String(s == null ? '' : s)
@@ -32,20 +36,31 @@ export function readChatMeta() {
       return {
         pins: Array.isArray(cv.$ark_feed_pins) ? cv.$ark_feed_pins.slice() : [],
         archive: Array.isArray(cv.$ark_feed_archive) ? cv.$ark_feed_archive.slice() : [],
-        times: (cv.$ark_feed_times && typeof cv.$ark_feed_times === 'object') ? { ...cv.$ark_feed_times } : {}
+        times: (cv.$ark_feed_times && typeof cv.$ark_feed_times === 'object') ? { ...cv.$ark_feed_times } : {},
+        drawn: (cv.$ark_feed_drawn && typeof cv.$ark_feed_drawn === 'object') ? { ...cv.$ark_feed_drawn } : {},
+        series: (cv.$ark_feed_series && typeof cv.$ark_feed_series === 'object') ? { ...cv.$ark_feed_series } : {},
+        lastDrawMsgId: typeof cv.$ark_feed_last_msg === 'number' ? cv.$ark_feed_last_msg : -1
       };
     }
   } catch {}
-  return { pins: [], archive: [], times: {} };
+  return { pins: [], archive: [], times: {}, drawn: {}, series: {}, lastDrawMsgId: -1 };
 }
 
 export function writeChatMeta(meta) {
   try {
+    const payload = {
+      $ark_feed_pins: meta.pins,
+      $ark_feed_archive: meta.archive,
+      $ark_feed_times: meta.times,
+      $ark_feed_drawn: meta.drawn,
+      $ark_feed_series: meta.series,
+      $ark_feed_last_msg: meta.lastDrawMsgId
+    };
     if (typeof insertOrAssignVariables === 'function') {
-      insertOrAssignVariables({ $ark_feed_pins: meta.pins, $ark_feed_archive: meta.archive, $ark_feed_times: meta.times }, { type: 'chat' });
+      insertOrAssignVariables(payload, { type: 'chat' });
     } else if (typeof getVariables === 'function' && typeof replaceVariables === 'function') {
       const cv = getVariables({ type: 'chat' }) || {};
-      cv.$ark_feed_pins = meta.pins; cv.$ark_feed_archive = meta.archive; cv.$ark_feed_times = meta.times;
+      Object.assign(cv, payload);
       replaceVariables(cv, { type: 'chat' });
     }
   } catch (e) { console.warn('[特勤处终端] 归档写入失败:', e); }
@@ -97,22 +112,115 @@ export function getLatestHeaderInfo() {
   return info;
 }
 
+function pickWeighted(pool) {
+  const total = pool.reduce((s, x) => s + x._w, 0);
+  let r = Math.random() * total;
+  for (let i = 0; i < pool.length; i++) {
+    r -= pool[i]._w;
+    if (r <= 0) return pool[i];
+  }
+  return pool[pool.length - 1];
+}
+
 export function syncAndTrimFeed() {
   const latest = getLatestStatData();
   if (!latest.stat || !Array.isArray(latest.stat['资讯'])) return;
+  if (!cachedStaticFeed.length) {
+    loadWorldbookData().then(() => { if (cachedStaticFeed.length) syncAndTrimFeed(); });
+  }
+
   const curTime = String(latest.stat['时间'] || '');
+  const curMonth = parseInt((curTime.match(/^\d{4}-(\d{1,2})/) || [])[1], 10) || 0;
+  const curDist = extractDistrict(latest.stat['当前位置']);
   const rawFeed = latest.stat['资讯'].filter(x => x && typeof x === 'object' && x['标题']);
   const meta = readChatMeta();
-  let dirty = false;
+  let dirty = false, mvuChanged = false;
+
+  // 若玩家删楼回退，自动清理高于当前楼层的抽卡与系列记录
+  if (latest.msgId !== null && meta.lastDrawMsgId > latest.msgId) {
+    for (const k of Object.keys(meta.drawn)) {
+      if (meta.drawn[k] > latest.msgId) delete meta.drawn[k];
+    }
+    for (const s of Object.keys(meta.series)) {
+      const h = meta.series[s];
+      if (h && Array.isArray(h.history)) {
+        h.history = h.history.filter(x => x.msgId <= latest.msgId);
+        if (!h.history.length) delete meta.series[s];
+        else {
+          const last = h.history[h.history.length - 1];
+          h.step = last.step; h.msgId = last.msgId;
+        }
+      } else if (h && h.msgId > latest.msgId) {
+        delete meta.series[s];
+      }
+    }
+    meta.lastDrawMsgId = latest.msgId;
+    dirty = true;
+  }
 
   rawFeed.forEach(it => {
     const k = itemKey(it);
     if (!meta.times[k] && curTime) { meta.times[k] = curTime; dirty = true; }
   });
 
-  if (rawFeed.length > FEED_MAX && latest.msgId !== null && typeof replaceVariables === 'function') {
+  // 每个新楼层自动从静态库抽取 0~2 条写入 MVU /资讯（处于新鲜期，AI 可直接读取）
+  if (cachedStaticFeed.length && latest.msgId !== null && meta.lastDrawMsgId !== latest.msgId) {
+    meta.lastDrawMsgId = latest.msgId;
+    dirty = true;
+    const drawCount = latest.msgId === 0
+      ? (Math.random() < 0.5 ? 1 : 2)
+      : Math.floor(Math.random() * 3);
+
+    const usedKeys = new Set([
+      ...rawFeed.map(itemKey),
+      ...meta.archive.map(itemKey),
+      ...Object.keys(meta.drawn)
+    ]);
+    const pickedSeriesThisTurn = new Set();
+
+    for (let d = 0; d < drawCount; d++) {
+      const candidates = cachedStaticFeed.filter(it => {
+        const k = itemKey(it);
+        if (usedKeys.has(k)) return false;
+        if (!matchMonth(it['月份'], curMonth)) return false;
+        if (it.series) {
+          if (pickedSeriesThisTurn.has(it.series)) return false;
+          const prog = meta.series[it.series];
+          const curStep = prog ? prog.step : 0;
+          const lastMsg = prog ? prog.msgId : -999;
+          if (it.step !== curStep + 1) return false;
+          if (curStep > 0 && (latest.msgId - lastMsg) < SERIES_GAP) return false;
+        }
+        return true;
+      }).map(it => ({
+        ...it,
+        _w: (curDist && it['区块'].includes(curDist)) ? 4 : (it['区块'] === '全城' ? 2 : 1)
+      }));
+
+      if (!candidates.length) break;
+      const chosen = pickWeighted(candidates);
+      const ck = itemKey(chosen);
+      usedKeys.add(ck);
+      meta.drawn[ck] = latest.msgId;
+      if (curTime) meta.times[ck] = curTime;
+      if (chosen.series) {
+        pickedSeriesThisTurn.add(chosen.series);
+        const prev = meta.series[chosen.series]?.history || [];
+        meta.series[chosen.series] = {
+          step: chosen.step,
+          msgId: latest.msgId,
+          history: [...prev, { step: chosen.step, msgId: latest.msgId }]
+        };
+      }
+      rawFeed.push({ 渠道: chosen['渠道'], 标题: chosen['标题'], 内容: chosen['内容'] });
+      mvuChanged = true;
+    }
+  }
+
+  // 超过 FEED_MAX (15条) 时，将最早且未锁定的条目移入归档
+  const kept = rawFeed.slice();
+  if (kept.length > FEED_MAX && latest.msgId !== null) {
     const pinSet = new Set(meta.pins);
-    const kept = rawFeed.slice();
     const moved = [];
     while (kept.length > FEED_MAX) {
       const dropIdx = kept.findIndex(it => !pinSet.has(itemKey(it)));
@@ -124,10 +232,14 @@ export function syncAndTrimFeed() {
       const exist = new Set(meta.archive.map(itemKey));
       moved.forEach(it => { if (!exist.has(itemKey(it))) { meta.archive.unshift(it); exist.add(itemKey(it)); } });
       dirty = true;
-      try {
-        replaceVariables({ ...latest.fullVars, stat_data: { ...latest.stat, 资讯: kept } }, { type: 'message', message_id: latest.msgId });
-      } catch (e) { console.warn('[特勤处终端] 自动滚存失败:', e); }
+      mvuChanged = true;
     }
+  }
+
+  if (mvuChanged && latest.msgId !== null && typeof replaceVariables === 'function') {
+    try {
+      replaceVariables({ ...latest.fullVars, stat_data: { ...latest.stat, 资讯: kept } }, { type: 'message', message_id: latest.msgId });
+    } catch (e) { console.warn('[特勤处终端] 资讯同步写入失败:', e); }
   }
   if (dirty) writeChatMeta(meta);
 }
@@ -142,17 +254,6 @@ export function toggleFeedPin(item) {
     return false;
   }
   meta.pins.push(k);
-  const cur = getLatestStatData();
-  if (item.isStatic && cur.stat && cur.msgId !== null && typeof replaceVariables === 'function') {
-    const list = (cur.stat['资讯'] || []).filter(x => x && typeof x === 'object' && x['标题']);
-    if (!list.some(x => itemKey(x) === k)) {
-      list.push({ 渠道: item['渠道'], 标题: item['标题'], 内容: item['内容'] });
-      if (!meta.times[k] && cur.stat['时间']) meta.times[k] = String(cur.stat['时间']);
-      try {
-        replaceVariables({ ...cur.fullVars, stat_data: { ...cur.stat, 资讯: list } }, { type: 'message', message_id: cur.msgId });
-      } catch (e) { console.warn('[特勤处终端] 常驻条写入 MVU 失败:', e); }
-    }
-  }
   writeChatMeta(meta);
   return true;
 }
@@ -207,6 +308,13 @@ export async function loadWorldbookData() {
           if (!t) return;
           let ch = (t.match(/渠道\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim();
           if (ch === '街区论坛') ch = '网络论坛';
+          const sr = (t.match(/系列\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim() || '';
+          let series = '', step = 1;
+          if (sr) {
+            const sm = sr.match(/^(.+?)[-#_/\s]+(\d+)$/);
+            if (sm) { series = sm[1].trim(); step = parseInt(sm[2], 10) || 1; }
+            else { series = sr; step = 1; }
+          }
           const mo = (t.match(/月份\s*[:：]\s*([^\r\n]+)/) || [])[1];
           const di = (t.match(/区块\s*[:：]\s*([^\r\n]+)/) || [])[1];
           const ti = (t.match(/标题\s*[:：]\s*([^\r\n]+)/) || [])[1];
@@ -214,13 +322,14 @@ export async function loadWorldbookData() {
           if (ch && ti && co) {
             res.staticFeed.push({
               渠道: ch, 月份: (mo || '全年').trim(), 区块: (di || '全城').trim(),
-              标题: ti.trim(), 内容: co.trim(), isStatic: true
+              标题: ti.trim(), 内容: co.trim(), series, step, isStatic: true
             });
           }
         });
       }
     });
     res.roster.sort((a, b) => a.order - b.order);
+    cachedStaticFeed = res.staticFeed;
   } catch (e) { console.warn('[特勤处终端] 读取世界书失败:', e); }
   return res;
 }
