@@ -205,6 +205,27 @@ function saveFloatPos(left, top) {
   try { topWin.localStorage.setItem(FLOAT_POS_KEY, JSON.stringify({ left, top })); } catch {}
 }
 
+// 自动穿透同步所有楼层状态栏的配色、字号与警号，即使正则未手动更新配色数组也能同步生效
+function syncStatusBars() {
+  const cfg = loadCfg();
+  const bIdx = clamp(Number(cfg.syncTheme ? cfg.termThemeIdx : cfg.barThemeIdx) || 0, 0, THEMES.length - 1);
+  const t = THEMES[bIdx].vars;
+  const fs = (Number(cfg.barFontSize) || 1.1) + 'em';
+  const badge = 'NO. ' + (cfg.badgeId || 'PSB-87-5033');
+  doc.querySelectorAll('iframe').forEach(ifr => {
+    try {
+      const d = ifr.contentDocument;
+      const wrap = d?.getElementById('arkStatusWrap');
+      if (!wrap) return;
+      wrap.style.removeProperty('--ark-sys');
+      for (const k in t) wrap.style.setProperty(k, t[k]);
+      wrap.style.fontSize = fs;
+      const bEl = d.getElementById('arkBadgeNo');
+      if (bEl) bEl.textContent = badge;
+    } catch {}
+  });
+}
+
 function applyThemeAndFont() {
   const cfg = loadCfg();
   const idx = clamp(Number(cfg.termThemeIdx) || 0, 0, THEMES.length - 1);
@@ -222,6 +243,8 @@ function applyThemeAndFont() {
     fab.style.setProperty('--ark-acc', t['--ark-acc']);
     fab.style.setProperty('--ark-brd', t['--ark-brd']);
   }
+  syncStatusBars();
+  setTimeout(syncStatusBars, 80);
 }
 
 function applyViewMode(mode, anchorRect = null) {
@@ -946,6 +969,8 @@ function mount() {
   }, 3500);
 
   place(); applyThemeAndFont(); updateAlerts(); ensureWB(false);
+  setTimeout(syncStatusBars, 500);
+  setTimeout(syncStatusBars, 1500);
   topWin.addEventListener('resize', handleViewportChange);
   topWin.visualViewport?.addEventListener('resize', handleViewportChange);
   topWin.visualViewport?.addEventListener('scroll', syncViewport);
@@ -972,12 +997,27 @@ if (typeof eventOn === 'function') {
     else if (warns) popToast('warning', `⚠️ 发现 ${warns} 处不规范，点开悬浮球查看详情`);
     if (state.isOpen) renderAll();
   });
-  eventOn('mag_variable_update_ended', () => { syncAndTrimFeed(); if (state.isOpen) renderAll(); });
-  eventOn('mag_variable_initialized', () => { syncAndTrimFeed(); if (state.isOpen) renderAll(); });
+  eventOn('mag_variable_update_ended', () => { syncAndTrimFeed(); setTimeout(syncStatusBars, 80); if (state.isOpen) renderAll(); });
+  eventOn('mag_variable_initialized', () => { syncAndTrimFeed(); setTimeout(syncStatusBars, 80); if (state.isOpen) renderAll(); });
   eventOn('ark_config_changed', () => { applyThemeAndFont(); if (state.isOpen) renderAll(); });
+  eventOn('ark_cycle_bar_theme', () => {
+    const cfg = loadCfg();
+    if (cfg.syncTheme) {
+      cfg.termThemeIdx = ((cfg.termThemeIdx || 0) + 1) % THEMES.length;
+      cfg.barThemeIdx = cfg.termThemeIdx;
+    } else {
+      cfg.barThemeIdx = ((cfg.barThemeIdx || 0) + 1) % THEMES.length;
+    }
+    saveCfg(cfg);
+  });
   if (typeof tavern_events !== 'undefined') {
-    ['CHAT_CHANGED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED', 'MESSAGE_EDITED'].forEach(ev => {
-      if (tavern_events[ev]) eventOn(tavern_events[ev], () => { if (ev === 'CHAT_CHANGED') { state.diagnostics = []; state.wbLoaded = false; } updateAlerts(); if (state.isOpen) renderAll(); });
+    ['CHAT_CHANGED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED', 'MESSAGE_EDITED', 'CHARACTER_MESSAGE_RENDERED'].forEach(ev => {
+      if (tavern_events[ev]) eventOn(tavern_events[ev], () => {
+        if (ev === 'CHAT_CHANGED') { state.diagnostics = []; state.wbLoaded = false; }
+        updateAlerts();
+        setTimeout(syncStatusBars, 120);
+        if (state.isOpen) renderAll();
+      });
     });
   }
 }
