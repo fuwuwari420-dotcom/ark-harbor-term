@@ -524,11 +524,26 @@ function renderWorld(stat) {
 }
 
 function renderThemeGroups(activeIdx, attr) {
-  return [{ key: 'mono', label: '单重点色' }, { key: 'multi', label: '多色' }, { key: 'light', label: '浅色' }].map(g => {
+  return [
+    { key: 'mono', label: '单重点色' },
+    { key: 'multi', label: '多色' },
+    { key: 'light', label: '浅色' },
+    { key: 'faction', label: '印象色' }
+  ].map(g => {
     const items = THEMES.map((t, i) => ({ t, i })).filter(x => getThemeGroup(x.t.vars) === g.key);
     if (!items.length) return '';
-    return `<div class="ark-theme-cat">${g.label}</div><div class="ark-theme-grid">` +
-      items.map(x => `<button class="ark-sw${activeIdx === x.i ? ' active' : ''}" ${attr}="${x.i}"><span class="ark-dot" style="background:${x.t.vars['--ark-acc']};border:1px solid ${x.t.vars['--ark-brd']};"></span><span>${esc(x.t.name)}</span></button>`).join('') + '</div>';
+    const gridCls = g.key === 'faction' ? 'ark-theme-grid faction' : 'ark-theme-grid';
+    return `<div class="ark-theme-cat">${g.label}</div><div class="${gridCls}">` +
+      items.map(x => {
+        const bgDot = x.t.vars['--ark-sys']
+          ? `linear-gradient(135deg, ${x.t.vars['--ark-acc']} 50%, ${x.t.vars['--ark-sys']} 50%)`
+          : x.t.vars['--ark-acc'];
+        const dot = `<span class="ark-dot" style="background:${bgDot};border:1px solid ${x.t.vars['--ark-brd']};"></span>`;
+        const label = x.t.sub
+          ? `<span class="ark-sw-stack"><span class="ark-sw-main">${esc(x.t.name)}</span><span class="ark-sw-sub">· ${esc(x.t.sub)}</span></span>`
+          : `<span>${esc(x.t.name)}</span>`;
+        return `<button class="ark-sw${activeIdx === x.i ? ' active' : ''}" ${attr}="${x.i}">${dot}${label}</button>`;
+      }).join('') + '</div>';
   }).join('');
 }
 
