@@ -206,10 +206,10 @@ export const TERMINAL_CSS = `
 
 .ark-theme-cat { font-size:.7em; color:var(--ark-dim); letter-spacing:1px; margin:8px 0 5px; }
 .ark-theme-grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:5px; margin-bottom:4px; }
+.ark-theme-grid.faction { grid-template-columns:repeat(2, 1fr); gap:6px; }
 .ark-sw { all:unset; box-sizing:border-box; border:1px solid var(--ark-brd) !important; color:var(--ark-txt) !important; font-size:.75em; padding:5px; cursor:pointer; display:flex; align-items:center; gap:5px; overflow:hidden; white-space:nowrap; }
 .ark-sw.active { border-color:var(--ark-sys, var(--ark-acc)) !important; color:var(--ark-hi) !important; background:var(--ark-anc-bg) !important; font-weight:bold; }
 .ark-dot { width:8px; height:8px; flex-shrink:0; display:inline-block; }
-.ark-theme-grid.faction { grid-template-columns:repeat(2, 1fr); gap:6px; }
 .ark-sw-stack { display:flex; flex-direction:column; line-height:1.25; min-width:0; }
 .ark-sw-main { color:inherit; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ark-sw-sub { font-size:.82em; color:var(--ark-dim); font-weight:normal; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
