@@ -2,7 +2,8 @@ import { THEMES, getThemeGroup, detectTone, loadCfg, saveCfg } from './themes.js
 import { TERMINAL_CSS } from './styles.js';
 import {
   META_MARK, FEED_MAX, CHANNELS, CH_CLASS, esc, itemKey, popToast,
-  readChatMeta, writeChatMeta, getLatestStatData, getLatestHeaderInfo,
+  readChatMeta, writeChatMeta, readChatBadge, writeChatBadge,
+  getLatestStatData, getLatestHeaderInfo,
   syncAndTrimFeed, toggleFeedPin, loadWorldbookData, matchMonth, extractDistrict, auditMessage
 } from './core.js';
 
@@ -135,7 +136,9 @@ const FIX_CSS = `
 `
 
 const state = {
-  isOpen: false, tab: 'home', feedChannel: 'all', feedMode: 'active',
+  isOpen: false, tab: 'home', _lastTab: 'home',
+  settingsScrollTop: 0, fontFoldOpen: false, _silentCfgEmit: false,
+  feedChannel: 'all', feedMode: 'active',
   roster: [], staticFeed: [], isUT: false, wbLoaded: false,
   diagnostics: [], pings: {}, netPing: 14, _feedView: [], _bootTimers: [],
   _scheduleTuck: null, _cancelTuck: null, _syncViewport: null
@@ -143,6 +146,30 @@ const state = {
 
 const isOffDuty = stat => /下班|休假/.test(String(stat?.['执勤状态'] || ''));
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+
+// 获取融合了当前单对话警号的配置对象
+function getActiveCfg() {
+  const cfg = loadCfg();
+  cfg.badgeId = readChatBadge();
+  return cfg;
+}
+
+// 静默保存配置并广播给状态栏，不触发终端内部整页重绘（防止输入框失焦、滑块断触）
+function emitSilentCfg(cfg) {
+  state._silentCfgEmit = true;
+  try { saveCfg(cfg); } finally { state._silentCfgEmit = false; }
+}
+
+// 切对话/挂载时，把当前对话独立的警号同步到运行时配置与所有楼层状态栏
+function syncChatBadge() {
+  const cfg = loadCfg();
+  const chatBadge = readChatBadge();
+  if (cfg.badgeId !== chatBadge) {
+    cfg.badgeId = chatBadge;
+    emitSilentCfg(cfg);
+  }
+  syncStatusBars();
+}
 
 function getViewport() {
   // visualViewport 提供当前实际可见区域；桌面端回退到窗口尺寸。
@@ -205,9 +232,9 @@ function saveFloatPos(left, top) {
   try { topWin.localStorage.setItem(FLOAT_POS_KEY, JSON.stringify({ left, top })); } catch {}
 }
 
-// 自动穿透同步所有楼层状态栏的配色、字号与警号，即使正则未手动更新配色数组也能同步生效
+// 自动穿透同步所有楼层状态栏的配色、字号与当前对话的警号
 function syncStatusBars() {
-  const cfg = loadCfg();
+  const cfg = getActiveCfg();
   const bIdx = clamp(Number(cfg.syncTheme ? cfg.termThemeIdx : cfg.barThemeIdx) || 0, 0, THEMES.length - 1);
   const t = THEMES[bIdx].vars;
   const fs = (Number(cfg.barFontSize) || 1.1) + 'em';
@@ -227,7 +254,7 @@ function syncStatusBars() {
 }
 
 function applyThemeAndFont() {
-  const cfg = loadCfg();
+  const cfg = getActiveCfg();
   const idx = clamp(Number(cfg.termThemeIdx) || 0, 0, THEMES.length - 1);
   const t = THEMES[idx].vars;
   const sh = doc.getElementById('ark-term-shell');
@@ -367,8 +394,9 @@ async function openTerminal() {
   await ensureWB(false);
   rollPings();
   syncAndTrimFeed();
+  syncChatBadge();
   if (state.diagnostics.length > 0) state.tab = 'settings';
-  const cfg = loadCfg();
+  const cfg = getActiveCfg();
   // 恢复弹窗上次关闭的位置；悬浮球坐标仅用于展开动画的视觉起点。
   applyViewMode(cfg.viewMode, null);
   const mask = doc.getElementById('ark-term-mask');
@@ -423,6 +451,8 @@ async function openTerminal() {
   }
 }
 function closeTerminal() {
+  const body = doc.getElementById('arkTermBody');
+  if (state.tab === 'settings' && body) state.settingsScrollTop = body.scrollTop;
   const cfg = loadCfg();
   // 四角收起动画会对面板执行 scale，动画结束时 getBoundingClientRect() 已经变成缩小后的尺寸。
   // 角落收起前已经保存了真实尺寸和位置，因此这里跳过二次保存，避免把缩小尺寸覆盖进去。
@@ -576,15 +606,20 @@ function renderSettings(cfg) {
     : '<div style="border:1px solid var(--ark-brd);padding:8px 10px;margin-bottom:14px;font-size:.8em;color:var(--ark-dim);">MVU STATUS: NORMAL // 最近一轮变量解析正常。</div>';
   const pctT = Math.round(((cfg.termFontSize - 12) / 6) * 100);
   const pctB = Math.round(((cfg.barFontSize - 0.85) / 0.8) * 100);
+  const fontPreview = `${cfg.termFontSize}px · ${Number(cfg.barFontSize).toFixed(2)}em`;
   return `<div class="ark-sec"><span>MVU DIAGNOSTICS // 变量诊断</span></div>${diag}
     <div class="ark-sec"><span>DISPLAY // 窗口与导航</span></div>
     <div style="margin-bottom:8px;" class="ark-seg"><button id="arkVC" class="${cfg.viewMode === 'center' ? 'active' : ''}">居中模态</button><button id="arkVF" class="${cfg.viewMode === 'float' ? 'active' : ''}">自由浮窗</button><button id="arkVFull" class="${cfg.viewMode === 'full' ? 'active' : ''}">全屏面板</button></div>
     <div style="margin-bottom:14px;" class="ark-seg"><button id="arkM5" class="${cfg.navMode !== 4 ? 'active' : ''}">底部 5 栏</button><button id="arkM4" class="${cfg.navMode === 4 ? 'active' : ''}">底部 4 栏 + 呼吸灯</button></div>
-    <div class="ark-sec"><span>IDENTITY // 干员警号</span></div>
+    <div class="ark-sec"><span>IDENTITY // 干员警号（仅当前对话）</span></div>
     <div style="display:flex;gap:6px;margin-bottom:14px;"><input type="text" class="ark-in" id="arkBadgeIn" value="${esc(cfg.badgeId)}" /><button class="ark-btn" id="arkRandBadge" style="flex-shrink:0;">随机</button></div>
-    <div class="ark-sec"><span>TYPOGRAPHY // 独立字号</span></div>
-    <div style="margin-bottom:10px;font-size:.84em;"><div style="display:flex;justify-content:space-between;color:var(--ark-dim);"><span>终端字号</span><span id="arkTfv" style="color:var(--ark-acc);">${cfg.termFontSize}px</span></div><input type="range" class="ark-range" id="arkTfs" style="--pct:${pctT}%;" min="12" max="18" step="1" value="${cfg.termFontSize}" /></div>
-    <div style="margin-bottom:14px;font-size:.84em;"><div style="display:flex;justify-content:space-between;color:var(--ark-dim);"><span>状态栏字号</span><span id="arkBfv" style="color:var(--ark-acc);">${Number(cfg.barFontSize).toFixed(2)}em</span></div><input type="range" class="ark-range" id="arkBfs" style="--pct:${pctB}%;" min="0.85" max="1.65" step="0.05" value="${cfg.barFontSize}" /></div>
+    <details class="ark-fold" id="arkFontFold"${state.fontFoldOpen ? ' open' : ''}>
+      <summary><span>TYPOGRAPHY // 独立字号调节</span><span class="ark-fold-meta"><span id="arkFontPreview">${fontPreview}</span><span class="ark-fold-caret">▼</span></span></summary>
+      <div class="ark-fold-body">
+        <div style="margin-bottom:10px;font-size:.84em;"><div style="display:flex;justify-content:space-between;color:var(--ark-dim);"><span>终端字号</span><span id="arkTfv" style="color:var(--ark-acc);">${cfg.termFontSize}px</span></div><input type="range" class="ark-range" id="arkTfs" style="--pct:${pctT}%;" min="12" max="18" step="1" value="${cfg.termFontSize}" /></div>
+        <div style="margin-bottom:6px;font-size:.84em;"><div style="display:flex;justify-content:space-between;color:var(--ark-dim);"><span>状态栏字号</span><span id="arkBfv" style="color:var(--ark-acc);">${Number(cfg.barFontSize).toFixed(2)}em</span></div><input type="range" class="ark-range" id="arkBfs" style="--pct:${pctB}%;" min="0.85" max="1.65" step="0.05" value="${cfg.barFontSize}" /></div>
+      </div>
+    </details>
     <div class="ark-sec"><span>THEME // 配色方案 (${THEMES.length})</span><label class="ark-switch-lbl"><input type="checkbox" class="ark-switch" id="arkSyncChk" ${cfg.syncTheme ? 'checked' : ''} /><span>同步状态栏</span></label></div>
     <div style="margin-bottom:12px;">${renderThemeGroups(cfg.termThemeIdx, 'data-tidx')}</div>
     ${cfg.syncTheme ? '' : `<div class="ark-sec"><span>STATUS BAR // 状态栏独立配色</span></div><div>${renderThemeGroups(cfg.barThemeIdx, 'data-bidx')}</div>`}`;
@@ -592,15 +627,26 @@ function renderSettings(cfg) {
 
 function renderAll() {
   if (!state.isOpen) return;
-  const cfg = loadCfg(), { stat } = getLatestStatData(), hdr = getLatestHeaderInfo();
+  const cfg = getActiveCfg(), { stat } = getLatestStatData(), hdr = getLatestHeaderInfo();
   const body = doc.getElementById('arkTermBody');
   if (!body) return;
+
+  const prevTab = state._lastTab;
+  const prevScroll = body.scrollTop;
+  if (prevTab === 'settings') state.settingsScrollTop = prevScroll;
+  state._lastTab = state.tab;
+
   renderNav(); updateAlerts();
   if (state.tab === 'home') body.innerHTML = renderHome(stat, hdr, cfg);
   else if (state.tab === 'missions') body.innerHTML = renderMissions(stat);
   else if (state.tab === 'squad') body.innerHTML = renderSquad(stat, hdr);
   else if (state.tab === 'world') body.innerHTML = renderWorld(stat);
   else body.innerHTML = renderSettings(cfg);
+
+  // 恢复滚动位置：SYS 设置页始终记住上次位置；同页重绘（如资讯页点锁定）也不跳顶
+  if (state.tab === 'settings') body.scrollTop = state.settingsScrollTop;
+  else if (prevTab === state.tab) body.scrollTop = prevScroll;
+  else body.scrollTop = 0;
 
   body.querySelectorAll('[data-jump]').forEach(el => el.addEventListener('click', () => { state.tab = el.dataset.jump; renderAll(); }));
   doc.getElementById('arkReloadWb')?.addEventListener('click', async () => { await ensureWB(true); rollPings(); renderAll(); popToast('info', '已重新扫描世界书档案'); });
@@ -629,20 +675,40 @@ function renderAll() {
   doc.getElementById('arkVFull')?.addEventListener('click', () => { cfg.viewMode = 'full'; saveCfg(cfg); applyViewMode('full'); renderAll(); });
   doc.getElementById('arkM5')?.addEventListener('click', () => { cfg.navMode = 5; saveCfg(cfg); renderAll(); });
   doc.getElementById('arkM4')?.addEventListener('click', () => { cfg.navMode = 4; saveCfg(cfg); renderAll(); });
-  doc.getElementById('arkBadgeIn')?.addEventListener('input', e => { cfg.badgeId = e.target.value.trim().toUpperCase() || 'PSB-87-0000'; saveCfg(cfg); });
-  doc.getElementById('arkRandBadge')?.addEventListener('click', () => { cfg.badgeId = `PSB-${Math.floor(Math.random() * 10) + 78}-${Math.floor(Math.random() * 9000) + 1000}`; saveCfg(cfg); renderAll(); });
+
+  doc.getElementById('arkBadgeIn')?.addEventListener('input', e => {
+    const val = writeChatBadge(e.target.value);
+    cfg.badgeId = val;
+    emitSilentCfg(cfg);
+    syncStatusBars();
+  });
+  doc.getElementById('arkRandBadge')?.addEventListener('click', () => {
+    const val = writeChatBadge(`PSB-${Math.floor(Math.random() * 10) + 78}-${Math.floor(Math.random() * 9000) + 1000}`);
+    cfg.badgeId = val;
+    saveCfg(cfg);
+    renderAll();
+  });
+
+  doc.getElementById('arkFontFold')?.addEventListener('toggle', e => {
+    state.fontFoldOpen = !!e.target.open;
+  });
   doc.getElementById('arkTfs')?.addEventListener('input', e => {
     cfg.termFontSize = parseInt(e.target.value, 10);
     e.target.style.setProperty('--pct', Math.round(((cfg.termFontSize - 12) / 6) * 100) + '%');
     doc.getElementById('arkTfv').textContent = cfg.termFontSize + 'px';
-    saveCfg(cfg); applyThemeAndFont();
+    const fp = doc.getElementById('arkFontPreview');
+    if (fp) fp.textContent = `${cfg.termFontSize}px · ${Number(cfg.barFontSize).toFixed(2)}em`;
+    emitSilentCfg(cfg); applyThemeAndFont();
   });
   doc.getElementById('arkBfs')?.addEventListener('input', e => {
     cfg.barFontSize = parseFloat(e.target.value);
     e.target.style.setProperty('--pct', Math.round(((cfg.barFontSize - 0.85) / 0.8) * 100) + '%');
     doc.getElementById('arkBfv').textContent = cfg.barFontSize.toFixed(2) + 'em';
-    saveCfg(cfg);
+    const fp = doc.getElementById('arkFontPreview');
+    if (fp) fp.textContent = `${cfg.termFontSize}px · ${cfg.barFontSize.toFixed(2)}em`;
+    emitSilentCfg(cfg); syncStatusBars();
   });
+
   doc.getElementById('arkSyncChk')?.addEventListener('change', e => { cfg.syncTheme = e.target.checked; if (cfg.syncTheme) cfg.barThemeIdx = cfg.termThemeIdx; saveCfg(cfg); renderAll(); });
   body.querySelectorAll('[data-tidx]').forEach(sw => sw.addEventListener('click', () => { cfg.termThemeIdx = parseInt(sw.dataset.tidx, 10); if (cfg.syncTheme) cfg.barThemeIdx = cfg.termThemeIdx; saveCfg(cfg); applyThemeAndFont(); renderAll(); }));
   body.querySelectorAll('[data-bidx]').forEach(sw => sw.addEventListener('click', () => { cfg.barThemeIdx = parseInt(sw.dataset.bidx, 10); saveCfg(cfg); renderAll(); }));
@@ -681,6 +747,11 @@ function mount() {
   // 遮罩挂到 html 根节点，而不是 body：避免 body 的高度、transform 或滚动状态
   // 改变 position:fixed 的定位参照，导致居中面板只落在屏幕的一部分。
   doc.documentElement.appendChild(mask);
+
+  // 实时记录 SYS 设置页滚动位置
+  doc.getElementById('arkTermBody')?.addEventListener('scroll', e => {
+    if (state.tab === 'settings') state.settingsScrollTop = e.target.scrollTop;
+  }, { passive: true });
 
   // 按当前可视视口同步遮罩的位置和尺寸。
   function syncViewport() {
@@ -968,9 +1039,9 @@ function mount() {
     doc.querySelectorAll('.ark-live-ping').forEach(el => { el.textContent = `PING: ${state.netPing}ms`; });
   }, 3500);
 
-  place(); applyThemeAndFont(); updateAlerts(); ensureWB(false);
-  setTimeout(syncStatusBars, 500);
-  setTimeout(syncStatusBars, 1500);
+  place(); syncChatBadge(); applyThemeAndFont(); updateAlerts(); ensureWB(false);
+  setTimeout(syncChatBadge, 500);
+  setTimeout(syncChatBadge, 1500);
   topWin.addEventListener('resize', handleViewportChange);
   topWin.visualViewport?.addEventListener('resize', handleViewportChange);
   topWin.visualViewport?.addEventListener('scroll', syncViewport);
@@ -998,10 +1069,13 @@ if (typeof eventOn === 'function') {
     if (state.isOpen) renderAll();
   });
   eventOn('mag_variable_update_ended', () => { syncAndTrimFeed(); setTimeout(syncStatusBars, 80); if (state.isOpen) renderAll(); });
-  eventOn('mag_variable_initialized', () => { syncAndTrimFeed(); setTimeout(syncStatusBars, 80); if (state.isOpen) renderAll(); });
-  eventOn('ark_config_changed', () => { applyThemeAndFont(); if (state.isOpen) renderAll(); });
+  eventOn('mag_variable_initialized', () => { syncAndTrimFeed(); syncChatBadge(); if (state.isOpen) renderAll(); });
+  eventOn('ark_config_changed', () => {
+    applyThemeAndFont();
+    if (state.isOpen && !state._silentCfgEmit) renderAll();
+  });
   eventOn('ark_cycle_bar_theme', () => {
-    const cfg = loadCfg();
+    const cfg = getActiveCfg();
     if (cfg.syncTheme) {
       cfg.termThemeIdx = ((cfg.termThemeIdx || 0) + 1) % THEMES.length;
       cfg.barThemeIdx = cfg.termThemeIdx;
@@ -1013,7 +1087,12 @@ if (typeof eventOn === 'function') {
   if (typeof tavern_events !== 'undefined') {
     ['CHAT_CHANGED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED', 'MESSAGE_EDITED', 'CHARACTER_MESSAGE_RENDERED'].forEach(ev => {
       if (tavern_events[ev]) eventOn(tavern_events[ev], () => {
-        if (ev === 'CHAT_CHANGED') { state.diagnostics = []; state.wbLoaded = false; }
+        if (ev === 'CHAT_CHANGED') {
+          state.diagnostics = [];
+          state.wbLoaded = false;
+          syncChatBadge();
+          setTimeout(syncChatBadge, 280);
+        }
         updateAlerts();
         setTimeout(syncStatusBars, 120);
         if (state.isOpen) renderAll();
