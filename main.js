@@ -619,8 +619,8 @@ function renderSettings(cfg) {
     <div class="ark-sec"><span>THEME // 配色方案 (${THEMES.length})</span><label class="ark-switch-lbl"><input type="checkbox" class="ark-switch" id="arkSyncChk" ${cfg.syncTheme ? 'checked' : ''} /><span class="ark-switch-ui"></span><span>同步状态栏</span></label></div>
     <div style="margin-bottom:12px;">${renderThemeGroups(cfg.termThemeIdx, 'data-tidx')}</div>
     ${cfg.syncTheme ? '' : `<div class="ark-sec"><span>STATUS BAR // 状态栏独立配色</span></div><div>${renderThemeGroups(cfg.barThemeIdx, 'data-bidx')}</div>`}
-    <div class="ark-sec" style="margin-top:16px;"><span>TERMINAL // 终端版本</span><span>${esc(TERM_VER)}</span></div>
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:.8em;color:var(--ark-dim);padding-bottom:4px;"><span>Ark Harbor Intranet Terminal</span><button class="ark-btn" id="arkCheckUpd">[ 检查脚本更新 ]</button></div>`;
+    <div class="ark-sec" style="margin-top:16px;"><span>TERMINAL // 终端版本</span></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:.82em;color:var(--ark-txt);padding:2px 0 4px;"><span>当前版本：${esc(TERM_VER)}</span><button class="ark-link-btn" id="arkCheckUpd">检查更新</button></div>`;
 }
 
 function renderAll() {
@@ -647,7 +647,10 @@ function renderAll() {
 
   body.querySelectorAll('[data-jump]').forEach(el => el.addEventListener('click', () => { state.tab = el.dataset.jump; renderAll(); }));
   doc.getElementById('arkReloadWb')?.addEventListener('click', async () => { await ensureWB(true); rollPings(); renderAll(); popToast('info', '已重新扫描世界书档案'); });
-  doc.getElementById('arkCheckUpd')?.addEventListener('click', () => {
+  doc.getElementById('arkCheckUpd')?.addEventListener('click', e => {
+    const btn = e.currentTarget;
+    btn.classList.add('active');
+    setTimeout(() => btn?.classList.remove('active'), 1000);
     if (typeof eventEmit === 'function') eventEmit('ark_check_update', { manual: true });
     else popToast('info', '当前加载器不支持热更新检测');
   });
