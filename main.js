@@ -136,7 +136,7 @@ const FIX_CSS = `
   z-index:20 !important; cursor:nwse-resize !important;
   touch-action:none !important; pointer-events:auto !important;
 }
-`
+`;
 
 const state = {
   isOpen: false, tab: 'home', _lastTab: 'home',
@@ -1113,6 +1113,21 @@ if (typeof eventOn === 'function') {
           state.wbLoaded = false;
           syncChatBadge();
           setTimeout(() => { if (isAlive()) syncChatBadge(); }, 280);
+        }
+        if (ev === 'MESSAGE_SWIPED' || ev === 'MESSAGE_DELETED') {
+          setTimeout(() => {
+            if (!isAlive()) return;
+            const st = topWin.SillyTavern?.getContext?.();
+            const busy = Boolean(st?.isStreaming || st?.streamingProcessor || topWin.is_send_press);
+            const lastId = typeof getLastMessageId === 'function' ? getLastMessageId() : null;
+            const ownStat = (lastId !== null && typeof getVariables === 'function')
+              ? getVariables({ type: 'message', message_id: lastId })?.stat_data
+              : null;
+            if (!busy && (ev === 'MESSAGE_DELETED' || ownStat)) {
+              syncAndTrimFeed();
+              if (state.isOpen) renderAll();
+            }
+          }, 80);
         }
         updateAlerts();
         setTimeout(() => { if (isAlive()) syncStatusBars(); }, 120);
