@@ -226,4 +226,13 @@ export const TERMINAL_CSS = `
 .ark-nbtn.center { border-left:1px solid var(--ark-brd) !important; border-right:1px solid var(--ark-brd) !important; }
 .ark-nav-dot { position:absolute; top:6px; right:18%; width:7px; height:7px; background:#ff3b30; }
 .ark-empty { text-align:center; padding:18px 10px; color:var(--ark-dim); border:1px dashed var(--ark-brd); background:var(--ark-tint); font-size:.84em; }
+
+.ark-fold { border:1px solid var(--ark-brd); background:var(--ark-anc-bg); margin-bottom:14px; }
+.ark-fold summary { list-style:none; cursor:pointer; display:flex; align-items:center; justify-content:space-between; padding:7px 9px; font-size:.76em; color:var(--ark-acc); letter-spacing:1px; user-select:none; }
+.ark-fold summary::-webkit-details-marker { display:none; }
+.ark-fold-meta { display:inline-flex; align-items:center; gap:6px; color:var(--ark-dim); font-size:.92em; letter-spacing:0; }
+.ark-fold-caret { display:inline-block; transition:transform .18s ease; font-size:.85em; }
+.ark-fold:not([open]) .ark-fold-caret { transform:rotate(-90deg); }
+.ark-fold-body { padding:8px 10px 4px; border-top:1px dashed var(--ark-brd); }
+
 `;
