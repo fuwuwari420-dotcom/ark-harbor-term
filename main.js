@@ -4,7 +4,7 @@ import {
   META_MARK, FEED_MAX, CHANNELS, CH_CLASS, esc, itemKey, popToast,
   readChatMeta, writeChatMeta, readChatBadge, writeChatBadge,
   getLatestStatData, getLatestHeaderInfo,
-  syncAndTrimFeed, toggleFeedPin, loadWorldbookData, auditMessage
+  syncAndTrimFeed, toggleFeedPin, loadWorldbookData, matchMonth, extractDistrict, auditMessage
 } from './core.js';
 
 const TERM_VER = window.__arkLoadedVer || 'v1.0';
@@ -22,7 +22,7 @@ const POS_KEY = 'ark_fab_pos_v1';
 const FLOAT_SIZE_KEY = 'ark_term_float_size_v1';
 const FLOAT_POS_KEY = 'ark_term_float_pos_v1';
 const BOOT_KEY = 'ark_boot_chat_day_v2';
-const W = 50, H = 50, EDGE = 25;
+const W = 50, H = 50, EDGE = 35;
 const clamp = (v, a, b) => {
   const n = Number(v);
   return Number.isFinite(n) ? Math.min(Math.max(n, a), b) : a;
@@ -446,12 +446,10 @@ async function openTerminal() {
     }
   }
   maybeRunDailyBoot(cfg);
-  if (typeof eventEmit === 'function') eventEmit('ark_check_update', { manual: false });
   } finally {
     state._openingTerminal = false;
   }
 }
-
 function closeTerminal() {
   const body = doc.getElementById('arkTermBody');
   if (state.tab === 'settings' && body) state.settingsScrollTop = body.scrollTop;
@@ -539,6 +537,7 @@ function renderSquad(stat, hdr) {
   present.forEach(nm => { if (!seen.has(nm)) on.push({ name: nm, badge: '', role: '当前在场人员' }); });
   on.forEach(m => { if (!state.pings[m.name]) state.pings[m.name] = randPing(m.name === 'Mira'); });
 
+  // [预留扩展口：队友私信/通讯模块]
   const row = (m, isOff) => `<div class="ark-unit${isOff ? ' off' : ''}" data-unit="${esc(m.name)}"><div class="ark-unit-top"><div><span style="color:var(--ark-hi);font-weight:bold;font-size:.96em;">${esc(m.name)}</span><span class="ark-unit-badge">${esc(m.badge || '外部关联')}</span></div><span class="ark-unit-ping">${isOff ? 'SIGNAL: --' : 'PING: ' + state.pings[m.name] + 'ms'}</span></div><div style="font-size:.78em;color:var(--ark-txt);margin-top:4px;">${esc(m.role)}</div></div>`;
 
   return `${renderAnchorBox(hdr.ctx, present, false)}<div class="ark-sec"><span>PRESENT // 当前在场 (${on.length})</span><span style="cursor:pointer;font-size:.9em;color:var(--ark-dim);" id="arkReloadWb">[刷新档案]</span></div>${on.length ? on.map(m => row(m, false)).join('') : '<div class="ark-empty">当前独自行动，无在场队友。</div>'}<div class="ark-divider">OFF-SCENE // 未在场档案成员 (${off.length})</div>${off.length ? off.map(m => row(m, true)).join('') : '<div style="font-size:.8em;color:var(--ark-dim);text-align:center;padding:8px 0;">全员均在现场。</div>'}`;
@@ -549,14 +548,17 @@ function renderWorld(stat) {
   const curTime = String(stat?.['时间'] || '');
   const curMonth = parseInt((curTime.match(/^\d{4}-(\d{1,2})/) || [])[1], 10) || 0;
   const isRed = curMonth >= 5 && curMonth <= 10;
+  const normCh = ch => (ch === '暗网悬赏' ? '暗网频道' : (ch === '街区论坛' ? '网络论坛' : ch));
 
   const ticker = isRed ? `<div class="ark-red-ticker"><span class="ark-red-tag">红季警示</span><div class="ark-red-vp"><span class="ark-red-track">${RED_MSG}　　　${RED_MSG}</span></div></div>` : '';
   const modeBar = `<div class="ark-sec"><span>ANCHOR_FEED // ${curMonth ? curMonth + '月' : '赤港市'} · 信息流</span><div style="display:flex;gap:8px;"><span style="cursor:pointer;color:${state.feedMode === 'active' ? 'var(--ark-sys, var(--ark-acc))' : 'var(--ark-dim)'};" data-fmode="active">近期活跃</span><span style="cursor:pointer;color:${state.feedMode === 'archive' ? 'var(--ark-sys, var(--ark-acc))' : 'var(--ark-dim)'};" data-fmode="archive">归档(${meta.archive.length})</span></div></div>`;
   const chips = `<div class="ark-chips"><button class="ark-chip${state.feedChannel === 'all' ? ' active' : ''}" data-fch="all">全部</button>${CHANNELS.map(c => `<button class="ark-chip${state.feedChannel === c ? ' active' : ''}" data-fch="${esc(c)}">${esc(c)}</button>`).join('')}</div>`;
 
-  const sourceList = state.feedMode === 'archive'
+  const sourceList = (state.feedMode === 'archive'
     ? meta.archive
-    : (stat?.['资讯'] || []).filter(x => x?.['标题']).slice().reverse();
+    : (stat?.['资讯'] || []).filter(x => x?.['标题']).slice().reverse()
+  ).map(it => ({ ...it, 渠道: normCh(it['渠道']) }));
+
   const list = sourceList.filter(it => state.feedChannel === 'all' || it['渠道'] === state.feedChannel);
   state._feedView = list;
 
@@ -685,7 +687,6 @@ function renderAll() {
     saveCfg(cfg);
     renderAll();
   });
-
   doc.getElementById('arkFontFold')?.addEventListener('toggle', e => {
     state.fontFoldOpen = !!e.target.open;
   });
@@ -798,6 +799,7 @@ function mount() {
   let wd = null, wr = null;
   dBar?.addEventListener('pointerdown', e => {
     if (loadCfg().viewMode !== 'float' || e.target.closest('button')) return;
+    // 将缩放支点固定在手指按下的位置：预览进入/退出时，手指锚点不会跟着窗口边缘跳动。
     const startRect = sh.getBoundingClientRect();
     const anchorX = clamp(e.clientX - startRect.left, 0, sh.offsetWidth);
     const anchorY = clamp(e.clientY - startRect.top, 0, sh.offsetHeight);
@@ -812,12 +814,15 @@ function mount() {
     const { vw, vh } = getViewport();
     const layoutW = sh.offsetWidth;
     const layoutH = sh.offsetHeight;
+    // 拖动时允许最多 24px 越过视口边缘，避免边缘 clamp 产生“吸住”的手感。
+    // 松手时若没有触发角落收起，再把窗口安全地放回可视范围。
     const overshoot = 24;
     const left = clamp(wd.l + dx, -overshoot, Math.max(-overshoot, vw - layoutW + overshoot));
     const top = clamp(wd.t + dy, -overshoot, Math.max(-overshoot, vh - layoutH + overshoot));
     sh.style.left = left + 'px';
     sh.style.top = top + 'px';
 
+    // 只使用未缩放布局坐标判断角落区域。缩小感应区，不做吸附或自动位移。
     const rightGap = vw - left - layoutW;
     const bottomGap = vh - top - layoutH;
     const sensor = 22;
@@ -827,6 +832,7 @@ function mount() {
     const nearBottom = bottomGap <= sensor;
     const atCorner = (nearTop || nearBottom) && (nearLeft || nearRight);
     if (atCorner && !wd.previewing) {
+      // 缩放始终围绕 pointerdown 时的手指落点，不随进入哪个角落切换支点。
       sh.classList.add('ark-corner-preview');
       wd.previewing = true;
     } else if (!atCorner && wd.previewing) {
@@ -844,6 +850,7 @@ function mount() {
       return;
     }
 
+    // 拖到任意屏幕角落仍然关闭弹窗；只隐藏弹窗，不改变悬浮球的位置。
     const vp = getViewport();
     const layoutLeft = sh.offsetLeft;
     const layoutTop = sh.offsetTop;
@@ -866,9 +873,12 @@ function mount() {
       return;
     }
 
+    // 在动画开始前保存面板的真实尺寸和位置；scale 动画会改变视觉边界，不能等收起后再读取。
+    // offsetWidth/Height 读取布局尺寸，不受动画 transform 影响。
     saveFloatSize(layoutW, layoutH);
     saveFloatPos(layoutLeft, layoutTop);
     state._skipFloatSaveOnClose = true;
+    // 收起动画沿用拖动开始时的手指锚点，避免松手时再次改变缩放支点。
     sh.style.setProperty('--ark-tuck-x', nearLeft ? '-7px' : '7px');
     sh.style.setProperty('--ark-tuck-y', nearTop ? '-5px' : '5px');
     sh.classList.add('ark-corner-tucking');
@@ -900,6 +910,7 @@ function mount() {
     const maxW = Math.max(1, vw - 16), maxH = Math.max(1, vh - 16);
     const minW = Math.min(vw * 0.45, maxW), minH = Math.min(vh * 0.35, maxH);
     let left = sh.offsetLeft, top = sh.offsetTop;
+    // 确保窗口右侧/底部有足够空间容纳 35% 的最小高度。
     left = clamp(left, 0, Math.max(0, vw - minW - 8));
     top = clamp(top, 0, Math.max(0, vh - minH - 8));
     sh.style.left = left + 'px';
@@ -999,15 +1010,19 @@ function mount() {
     try { fab.releasePointerCapture(e.pointerId); } catch {}
     if (!dragged) {
       if (e.type !== 'pointerup') {
+        // pointercancel 不应触发打开；清理本次按下时缓存的展开锚点。
         state._openFromTucked = false;
         state._tuckedBallRect = null;
         scheduleTuck(10000);
       }
+      // 统一由 click 事件打开终端，避免触屏 pointerup 与合成 click
+      // 重复触发 openTerminal，造成第一次无响应或连续闪烁。
       return;
     }
     applyBallPos(curLeft, curTop, true);
     const { maxW, maxH } = getBounds();
     savePos({ x: curLeft / Math.max(maxW, 1), y: curTop / Math.max(maxH, 1) });
+    // 手动拖到侧边松手 → 立刻收成半透明半圆！
     scheduleTuck(80);
   }
   fab.addEventListener('pointerup', endDrag);
