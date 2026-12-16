@@ -74,6 +74,34 @@ export function writeChatMeta(meta) {
   } catch (e) { console.warn('[特勤处终端] 归档写入失败:', e); }
 }
 
+export const DEFAULT_BADGE = 'PSB-87-5033';
+
+export function readChatBadge() {
+  try {
+    if (typeof getVariables === 'function') {
+      const cv = getVariables({ type: 'chat' }) || {};
+      if (typeof cv.$ark_badge_id === 'string' && cv.$ark_badge_id.trim()) {
+        return cv.$ark_badge_id.trim().toUpperCase();
+      }
+    }
+  } catch {}
+  return DEFAULT_BADGE;
+}
+
+export function writeChatBadge(val) {
+  const clean = String(val || '').trim().toUpperCase() || DEFAULT_BADGE;
+  try {
+    if (typeof insertOrAssignVariables === 'function') {
+      insertOrAssignVariables({ $ark_badge_id: clean }, { type: 'chat' });
+    } else if (typeof getVariables === 'function' && typeof replaceVariables === 'function') {
+      const cv = getVariables({ type: 'chat' }) || {};
+      cv.$ark_badge_id = clean;
+      replaceVariables(cv, { type: 'chat' });
+    }
+  } catch (e) { console.warn('[特勤处终端] 警号写入失败:', e); }
+  return clean;
+}
+
 export function getLatestStatData() {
   try {
     if (typeof getLastMessageId === 'function' && typeof getVariables === 'function') {
