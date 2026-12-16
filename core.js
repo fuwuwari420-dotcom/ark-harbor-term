@@ -13,6 +13,8 @@ export const CH_CLASS = {
 const TIME_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
 
 let cachedStaticFeed = [];
+let wbInFlight = null;
+let syncingFeed = false;
 
 export function normalizeChannel(ch) {
   const s = String(ch || '').trim();
@@ -196,172 +198,216 @@ function pickWeighted(pool) {
   return pool[pool.length - 1];
 }
 
-export function syncAndTrimFeed() {
-  const latest = getLatestStatData();
-  if (!latest.stat || !Array.isArray(latest.stat['资讯'])) return;
-  if (!cachedStaticFeed.length) {
-    loadWorldbookData().then(() => { if (cachedStaticFeed.length) syncAndTrimFeed(); });
+function countAiAddedFeed(msgId) {
+  if (msgId === null || msgId === undefined || msgId <= 0) return 0;
+  try {
+    if (typeof getChatMessages !== 'function') return 0;
+    const arr = getChatMessages(msgId) || [];
+    const raw = (Array.isArray(arr) ? arr[0]?.message : arr?.message) || '';
+    const pm = raw.match(/<JSONPatch>([\s\S]*?)<\/JSONPatch>/i);
+    if (!pm) return 0;
+    const patch = JSON.parse(pm[1]);
+    if (!Array.isArray(patch)) return 0;
+    let n = 0;
+    patch.forEach(c => {
+      if (!c || typeof c !== 'object') return;
+      if (c.op === 'add' && c.path === '/资讯/-' && c.value && c.value['标题']) {
+        n += 1;
+      } else if ((c.op === 'add' || c.op === 'replace') && c.path === '/资讯' && Array.isArray(c.value)) {
+        n += c.value.filter(x => x && x['标题']).length;
+      }
+    });
+    return n;
+  } catch {
+    return 0;
   }
+}
 
-  const curTime = String(latest.stat['时间'] || '');
-  const curMonth = parseInt((curTime.match(/^\d{4}-(\d{1,2})/) || [])[1], 10) || 0;
-  const curDist = extractDistrict(latest.stat['当前位置']);
-  const curSwipeId = getMsgSwipeId(latest.msgId);
-  const meta = readChatMeta();
-  let dirty = false, mvuChanged = false;
+function calcStaticDrawCount(msgId, rawLen) {
+  if (msgId === 0) return Math.min(3, Math.max(0, 5 - rawLen));
+  const aiAdded = countAiAddedFeed(msgId);
+  if (aiAdded >= 4) return 0;
+  const r = Math.random();
+  if (aiAdded === 0) return r < 0.30 ? 0 : (r < 0.75 ? 1 : 2); // 0~2 条
+  if (aiAdded === 1) return r < 0.35 ? 0 : (r < 0.85 ? 1 : 2); // 总 1~3 条
+  if (aiAdded === 2) return r < 0.50 ? 0 : (r < 0.90 ? 1 : 2); // 总 2~4 条
+  return r < 0.65 ? 0 : 1;                                     // aiAdded === 3，总 3~4 条
+}
 
-  const rawFeed = latest.stat['资讯']
-    .filter(x => x && typeof x === 'object' && x['标题'])
-    .map(it => {
-      const nc = normalizeChannel(it['渠道']);
-      if (nc !== it['渠道']) { mvuChanged = true; return { ...it, 渠道: nc }; }
-      return it;
+export function syncAndTrimFeed() {
+  if (syncingFeed) return;
+  syncingFeed = true;
+  try {
+    const latest = getLatestStatData();
+    if (!latest.stat || !Array.isArray(latest.stat['资讯'])) return;
+    if (!cachedStaticFeed.length) {
+      loadWorldbookData().then(() => { if (cachedStaticFeed.length) syncAndTrimFeed(); });
+    }
+
+    const curTime = String(latest.stat['时间'] || '');
+    const curMonth = parseInt((curTime.match(/^\d{4}-(\d{1,2})/) || [])[1], 10) || 0;
+    const curDist = extractDistrict(latest.stat['当前位置']);
+    const curSwipeId = getMsgSwipeId(latest.msgId);
+    const meta = readChatMeta();
+    let dirty = false, mvuChanged = false;
+
+    const seenRaw = new Set();
+    const rawFeed = [];
+    latest.stat['资讯'].forEach(x => {
+      if (!x || typeof x !== 'object' || !x['标题']) return;
+      const nc = normalizeChannel(x['渠道']);
+      const it = nc !== x['渠道'] ? (mvuChanged = true, { ...x, 渠道: nc }) : x;
+      const k = itemKey(it);
+      if (seenRaw.has(k)) { mvuChanged = true; return; }
+      seenRaw.add(k);
+      rawFeed.push(it);
     });
 
-  const rawKeys = new Set(rawFeed.map(itemKey));
-  const archKeys = new Set(meta.archive.map(itemKey));
-  const staticByKey = new Map(cachedStaticFeed.map(it => [itemKey(it), it]));
+    const rawKeys = new Set(rawFeed.map(itemKey));
+    const archKeys = new Set(meta.archive.map(itemKey));
+    const staticByKey = new Map(cachedStaticFeed.map(it => [itemKey(it), it]));
 
-  // 1. 删楼回退：清理高于当前楼层的抽卡与系列记录
-  if (latest.msgId !== null && meta.lastDrawMsgId > latest.msgId) {
-    for (const k of Object.keys(meta.drawn)) {
-      if (getRecMsgId(meta.drawn[k]) > latest.msgId) delete meta.drawn[k];
-    }
-    rollbackSeries(meta.series, x => x.msgId > latest.msgId);
-    meta.lastDrawMsgId = latest.msgId;
-    meta.lastDrawSwipeId = curSwipeId;
-    meta.lastMsgSwipes = [curSwipeId];
-    dirty = true;
-  } else if (latest.msgId !== null && meta.lastDrawMsgId === latest.msgId) {
-    if (meta.lastDrawSwipeId !== curSwipeId) {
-      // 2a. 同楼层切换 Swipe：释放旧 Swipe 抽出的静态名额，并为当前分支补回已存在的静态记录
+    // 1. 删楼回退：清理高于当前楼层的抽卡与系列记录
+    if (latest.msgId !== null && meta.lastDrawMsgId > latest.msgId) {
       for (const k of Object.keys(meta.drawn)) {
-        const v = meta.drawn[k];
-        if (getRecMsgId(v) === latest.msgId && getRecSwipeId(v) !== curSwipeId) delete meta.drawn[k];
+        if (getRecMsgId(meta.drawn[k]) > latest.msgId) delete meta.drawn[k];
       }
-      rollbackSeries(meta.series, x => x.msgId === latest.msgId && (x.swipeId ?? 0) !== curSwipeId);
-      rawFeed.forEach(it => {
-        const k = itemKey(it);
-        const sItem = staticByKey.get(k);
-        if (!sItem) return;
-        if (!meta.drawn[k]) meta.drawn[k] = { msgId: latest.msgId, swipeId: curSwipeId };
-        if (sItem.series) {
-          const prev = meta.series[sItem.series]?.history || [];
-          if (!prev.some(x => x.step === sItem.step)) {
-            const nextHist = [...prev, { step: sItem.step, msgId: latest.msgId, swipeId: curSwipeId }]
-              .sort((a, b) => a.step - b.step);
-            const tail = nextHist[nextHist.length - 1];
-            meta.series[sItem.series] = { step: tail.step, msgId: tail.msgId, history: nextHist };
-          }
-        }
-      });
+      rollbackSeries(meta.series, x => x.msgId > latest.msgId);
+      meta.lastDrawMsgId = latest.msgId;
       meta.lastDrawSwipeId = curSwipeId;
+      meta.lastMsgSwipes = [curSwipeId];
       dirty = true;
-    } else {
-      // 2b. 原地重生成（Regenerate）：当前 Swipe 曾经抽出的静态条目已不在本分支与归档中
-      const vanished = Object.keys(meta.drawn).some(k => {
-        const v = meta.drawn[k];
-        return getRecMsgId(v) === latest.msgId && getRecSwipeId(v) === curSwipeId && !rawKeys.has(k) && !archKeys.has(k);
-      });
-      if (vanished) {
+    } else if (latest.msgId !== null && meta.lastDrawMsgId === latest.msgId) {
+      if (meta.lastDrawSwipeId !== curSwipeId) {
+        // 2a. 同楼层切换 Swipe：释放旧 Swipe 抽出的静态名额，并为当前分支补回已存在的静态记录
         for (const k of Object.keys(meta.drawn)) {
           const v = meta.drawn[k];
-          if (getRecMsgId(v) === latest.msgId && getRecSwipeId(v) === curSwipeId) delete meta.drawn[k];
+          if (getRecMsgId(v) === latest.msgId && getRecSwipeId(v) !== curSwipeId) delete meta.drawn[k];
         }
-        rollbackSeries(meta.series, x => x.msgId === latest.msgId && (x.swipeId ?? 0) === curSwipeId);
-        meta.lastMsgSwipes = meta.lastMsgSwipes.filter(id => id !== curSwipeId);
+        rollbackSeries(meta.series, x => x.msgId === latest.msgId && (x.swipeId ?? 0) !== curSwipeId);
+        rawFeed.forEach(it => {
+          const k = itemKey(it);
+          const sItem = staticByKey.get(k);
+          if (!sItem) return;
+          if (!meta.drawn[k]) meta.drawn[k] = { msgId: latest.msgId, swipeId: curSwipeId };
+          if (sItem.series) {
+            const prev = meta.series[sItem.series]?.history || [];
+            if (!prev.some(x => x.step === sItem.step)) {
+              const nextHist = [...prev, { step: sItem.step, msgId: latest.msgId, swipeId: curSwipeId }]
+                .sort((a, b) => a.step - b.step);
+              const tail = nextHist[nextHist.length - 1];
+              meta.series[sItem.series] = { step: tail.step, msgId: tail.msgId, history: nextHist };
+            }
+          }
+        });
+        meta.lastDrawSwipeId = curSwipeId;
         dirty = true;
-      }
-    }
-  } else if (latest.msgId !== null && meta.lastDrawMsgId < latest.msgId) {
-    // 推进到新楼层，重置本楼已抽 Swipe 记录
-    meta.lastDrawMsgId = latest.msgId;
-    meta.lastDrawSwipeId = curSwipeId;
-    meta.lastMsgSwipes = [];
-    dirty = true;
-  }
-
-  // 3. 每个新楼层 / 未抽过的新 Swipe 自动从静态库抽取写入 MVU /资讯
-  if (cachedStaticFeed.length && latest.msgId !== null && !meta.lastMsgSwipes.includes(curSwipeId)) {
-    meta.lastDrawMsgId = latest.msgId;
-    meta.lastDrawSwipeId = curSwipeId;
-    meta.lastMsgSwipes.push(curSwipeId);
-    dirty = true;
-
-    const drawCount = latest.msgId === 0
-      ? (Math.random() < 0.5 ? 2 : 3)
-      : Math.floor(Math.random() * 3);
-
-    const usedKeys = new Set([
-      ...rawFeed.map(itemKey),
-      ...meta.archive.map(itemKey),
-      ...Object.keys(meta.drawn)
-    ]);
-    const pickedSeriesThisTurn = new Set();
-
-    for (let d = 0; d < drawCount; d++) {
-      const candidates = cachedStaticFeed.filter(it => {
-        const k = itemKey(it);
-        if (usedKeys.has(k)) return false;
-        if (!matchMonth(it['月份'], curMonth)) return false;
-        if (it.series) {
-          if (pickedSeriesThisTurn.has(it.series)) return false;
-          const prog = meta.series[it.series];
-          const curStep = prog ? prog.step : 0;
-          const lastMsg = prog ? prog.msgId : -999;
-          if (it.step !== curStep + 1) return false;
-          if (curStep > 0 && (latest.msgId - lastMsg) < SERIES_GAP) return false;
+      } else {
+        // 2b. 原地重生成（Regenerate）：当前 Swipe 曾经抽出的静态条目已不在本分支与归档中
+        const vanished = Object.keys(meta.drawn).some(k => {
+          const v = meta.drawn[k];
+          return getRecMsgId(v) === latest.msgId && getRecSwipeId(v) === curSwipeId && !rawKeys.has(k) && !archKeys.has(k);
+        });
+        if (vanished) {
+          for (const k of Object.keys(meta.drawn)) {
+            const v = meta.drawn[k];
+            if (getRecMsgId(v) === latest.msgId && getRecSwipeId(v) === curSwipeId) delete meta.drawn[k];
+          }
+          rollbackSeries(meta.series, x => x.msgId === latest.msgId && (x.swipeId ?? 0) === curSwipeId);
+          meta.lastMsgSwipes = meta.lastMsgSwipes.filter(id => id !== curSwipeId);
+          dirty = true;
         }
-        return true;
-      }).map(it => ({
-        ...it,
-        _w: (curDist && it['区块'].includes(curDist)) ? 4 : (it['区块'] === '全城' ? 2 : 1)
-      }));
-
-      if (!candidates.length) break;
-      const chosen = pickWeighted(candidates);
-      const ck = itemKey(chosen);
-      usedKeys.add(ck);
-      meta.drawn[ck] = { msgId: latest.msgId, swipeId: curSwipeId };
-      if (chosen.series) {
-        pickedSeriesThisTurn.add(chosen.series);
-        const prev = meta.series[chosen.series]?.history || [];
-        meta.series[chosen.series] = {
-          step: chosen.step,
-          msgId: latest.msgId,
-          history: [...prev, { step: chosen.step, msgId: latest.msgId, swipeId: curSwipeId }]
-        };
       }
-      rawFeed.push({ 渠道: chosen['渠道'], 标题: chosen['标题'], 内容: chosen['内容'] });
-      mvuChanged = true;
-    }
-  }
-
-  // 4. 超过 FEED_MAX (15条) 时，将最早且未锁定的条目移入归档
-  const kept = rawFeed.slice();
-  if (kept.length > FEED_MAX && latest.msgId !== null) {
-    const pinSet = new Set(meta.pins);
-    const moved = [];
-    while (kept.length > FEED_MAX) {
-      const dropIdx = kept.findIndex(it => !pinSet.has(itemKey(it)));
-      if (dropIdx === -1) break;
-      const removed = kept.splice(dropIdx, 1)[0];
-      moved.push({ 渠道: normalizeChannel(removed['渠道']), 标题: removed['标题'], 内容: removed['内容'] });
-    }
-    if (moved.length) {
-      const exist = new Set(meta.archive.map(itemKey));
-      moved.forEach(it => { if (!exist.has(itemKey(it))) { meta.archive.unshift(it); exist.add(itemKey(it)); } });
+    } else if (latest.msgId !== null && meta.lastDrawMsgId < latest.msgId) {
+      // 推进到新楼层，重置本楼已抽 Swipe 记录
+      meta.lastDrawMsgId = latest.msgId;
+      meta.lastDrawSwipeId = curSwipeId;
+      meta.lastMsgSwipes = [];
       dirty = true;
-      mvuChanged = true;
     }
-  }
 
-  if (mvuChanged && latest.msgId !== null && typeof replaceVariables === 'function') {
-    try {
-      replaceVariables({ ...latest.fullVars, stat_data: { ...latest.stat, 资讯: kept } }, { type: 'message', message_id: latest.msgId });
-    } catch (e) { console.warn('[特勤处终端] 资讯同步写入失败:', e); }
+    // 3. 每个新楼层 / 未抽过的新 Swipe 自动从静态库抽取写入 MVU /资讯
+    if (cachedStaticFeed.length && latest.msgId !== null && !meta.lastMsgSwipes.includes(curSwipeId)) {
+      meta.lastDrawMsgId = latest.msgId;
+      meta.lastDrawSwipeId = curSwipeId;
+      meta.lastMsgSwipes.push(curSwipeId);
+      dirty = true;
+
+      const drawCount = calcStaticDrawCount(latest.msgId, rawFeed.length);
+
+      const usedKeys = new Set([
+        ...rawFeed.map(itemKey),
+        ...meta.archive.map(itemKey),
+        ...Object.keys(meta.drawn)
+      ]);
+      const pickedSeriesThisTurn = new Set();
+
+      for (let d = 0; d < drawCount; d++) {
+        const candidates = cachedStaticFeed.filter(it => {
+          const k = itemKey(it);
+          if (usedKeys.has(k)) return false;
+          if (!matchMonth(it['月份'], curMonth)) return false;
+          if (it.series) {
+            if (pickedSeriesThisTurn.has(it.series)) return false;
+            const prog = meta.series[it.series];
+            const curStep = prog ? prog.step : 0;
+            const lastMsg = prog ? prog.msgId : -999;
+            if (it.step !== curStep + 1) return false;
+            if (curStep > 0 && (latest.msgId - lastMsg) < SERIES_GAP) return false;
+          }
+          return true;
+        }).map(it => ({
+          ...it,
+          _w: (curDist && it['区块'].includes(curDist)) ? 4 : (it['区块'] === '全城' ? 2 : 1)
+        }));
+
+        if (!candidates.length) break;
+        const chosen = pickWeighted(candidates);
+        const ck = itemKey(chosen);
+        usedKeys.add(ck);
+        meta.drawn[ck] = { msgId: latest.msgId, swipeId: curSwipeId };
+        if (chosen.series) {
+          pickedSeriesThisTurn.add(chosen.series);
+          const prev = meta.series[chosen.series]?.history || [];
+          meta.series[chosen.series] = {
+            step: chosen.step,
+            msgId: latest.msgId,
+            history: [...prev, { step: chosen.step, msgId: latest.msgId, swipeId: curSwipeId }]
+          };
+        }
+        rawFeed.push({ 渠道: chosen['渠道'], 标题: chosen['标题'], 内容: chosen['内容'] });
+        mvuChanged = true;
+      }
+    }
+
+    // 4. 超过 FEED_MAX (15条) 时，将最早且未锁定的条目移入归档
+    const kept = rawFeed.slice();
+    if (kept.length > FEED_MAX && latest.msgId !== null) {
+      const pinSet = new Set(meta.pins);
+      const moved = [];
+      while (kept.length > FEED_MAX) {
+        const dropIdx = kept.findIndex(it => !pinSet.has(itemKey(it)));
+        if (dropIdx === -1) break;
+        const removed = kept.splice(dropIdx, 1)[0];
+        moved.push({ 渠道: normalizeChannel(removed['渠道']), 标题: removed['标题'], 内容: removed['内容'] });
+      }
+      if (moved.length) {
+        const exist = new Set(meta.archive.map(itemKey));
+        moved.forEach(it => { if (!exist.has(itemKey(it))) { meta.archive.unshift(it); exist.add(itemKey(it)); } });
+        dirty = true;
+        mvuChanged = true;
+      }
+    }
+
+    if (dirty) writeChatMeta(meta);
+    if (mvuChanged && latest.msgId !== null && typeof replaceVariables === 'function') {
+      try {
+        replaceVariables({ ...latest.fullVars, stat_data: { ...latest.stat, 资讯: kept } }, { type: 'message', message_id: latest.msgId });
+      } catch (e) { console.warn('[特勤处终端] 资讯同步写入失败:', e); }
+    }
+  } finally {
+    syncingFeed = false;
   }
-  if (dirty) writeChatMeta(meta);
 }
 
 export function toggleFeedPin(item) {
@@ -382,76 +428,85 @@ const getOrder = e => (typeof e?.position?.order === 'number' ? e.position.order
 const isEnabled = e => (e?.enabled !== undefined ? !!e.enabled : !e?.disable);
 
 export async function loadWorldbookData() {
-  const res = { roster: [], staticFeed: [], isUT: false };
-  if (typeof getCharWorldbookNames !== 'function' || typeof getWorldbook !== 'function') return res;
-  try {
-    const namesObj = getCharWorldbookNames('current');
-    const wbNames = typeof namesObj === 'string'
-      ? [namesObj]
-      : [namesObj?.primary, ...(Array.isArray(namesObj?.additional) ? namesObj.additional : [])].filter(Boolean);
+  if (wbInFlight) return wbInFlight;
+  wbInFlight = (async () => {
+    const res = { roster: [], staticFeed: [], isUT: false };
+    if (typeof getCharWorldbookNames !== 'function' || typeof getWorldbook !== 'function') return res;
+    try {
+      const namesObj = getCharWorldbookNames('current');
+      const wbNames = typeof namesObj === 'string'
+        ? [namesObj]
+        : [namesObj?.primary, ...(Array.isArray(namesObj?.additional) ? namesObj.additional : [])].filter(Boolean);
 
-    let entries = [];
-    for (const n of wbNames) {
-      const list = await getWorldbook(n);
-      if (Array.isArray(list)) entries = entries.concat(list);
-    }
+      let entries = [];
+      for (const n of wbNames) {
+        const list = await getWorldbook(n);
+        if (Array.isArray(list)) entries = entries.concat(list);
+      }
 
-    let startOrd = 90, endOrd = 110;
-    entries.forEach(e => {
-      const c = String(e.content || '');
-      const nm = String(e.name || e.comment || '');
-      if (c.includes('<bio:主要角色>')) startOrd = getOrder(e);
-      if (c.includes('</bio:主要角色>')) endOrd = getOrder(e);
-      if (isEnabled(e) && (c.includes('<role:i_am_ut>') || nm.includes('user的ut合理化'))) res.isUT = true;
-    });
+      let startOrd = 90, endOrd = 110;
+      entries.forEach(e => {
+        const c = String(e.content || '');
+        const nm = String(e.name || e.comment || '');
+        if (c.includes('<bio:主要角色>')) startOrd = getOrder(e);
+        if (c.includes('</bio:主要角色>')) endOrd = getOrder(e);
+        if (isEnabled(e) && (c.includes('<role:i_am_ut>') || nm.includes('user的ut合理化'))) res.isUT = true;
+      });
 
-    entries.forEach(e => {
-      const nm = String(e.name || e.comment || '');
-      const content = String(e.content || '');
-      const ord = getOrder(e);
+      entries.forEach(e => {
+        const nm = String(e.name || e.comment || '');
+        const content = String(e.content || '');
+        const ord = getOrder(e);
 
-      if (isEnabled(e) && ((ord > startOrd && ord < endOrd) || nm.startsWith('主要角色-'))) {
-        const em = content.match(/<entry\s+name=["']([^"']+)["']>/i);
-        const charName = em ? em[1].trim() : nm.replace(/^主要角色-/, '').trim();
-        if (charName) {
-          let badge = (content.match(/警号\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim() || '';
-          if (!badge || badge === '无' || badge.startsWith('（') || badge.startsWith('(')) badge = '';
-          const role = (content.match(/队内定位\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim()
-            || (content.match(/身份\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim() || '未登记定位';
-          res.roster.push({ name: charName, badge, role, order: ord });
+        if (isEnabled(e) && ((ord > startOrd && ord < endOrd) || nm.startsWith('主要角色-'))) {
+          const em = content.match(/<entry\s+name=["']([^"']+)["']>/i);
+          const charName = em ? em[1].trim() : nm.replace(/^主要角色-/, '').trim();
+          if (charName) {
+            let badge = (content.match(/警号\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim() || '';
+            if (!badge || badge === '无' || badge.startsWith('（') || badge.startsWith('(')) badge = '';
+            const role = (content.match(/队内定位\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim()
+              || (content.match(/身份\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim() || '未登记定位';
+            res.roster.push({ name: charName, badge, role, order: ord });
+          }
         }
-      }
 
-      if (nm.includes('赤港资讯库')) {
-        content.split(/^---+$/m).forEach(b => {
-          const t = b.trim();
-          if (!t) return;
-          const rawCh = (t.match(/渠道\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim();
-          const ch = normalizeChannel(rawCh);
-          const sr = (t.match(/系列\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim() || '';
-          let series = '', step = 1;
-          if (sr) {
-            const sm = sr.match(/^(.+?)[-#_/\s]+(\d+)$/);
-            if (sm) { series = sm[1].trim(); step = parseInt(sm[2], 10) || 1; }
-            else { series = sr; step = 1; }
-          }
-          const mo = (t.match(/月份\s*[:：]\s*([^\r\n]+)/) || [])[1];
-          const di = (t.match(/区块\s*[:：]\s*([^\r\n]+)/) || [])[1];
-          const ti = (t.match(/标题\s*[:：]\s*([^\r\n]+)/) || [])[1];
-          const co = (t.match(/内容\s*[:：]\s*([\s\S]+)/) || [])[1];
-          if (ch && ti && co) {
-            res.staticFeed.push({
-              渠道: ch, 月份: (mo || '全年').trim(), 区块: (di || '全城').trim(),
-              标题: ti.trim(), 内容: co.trim(), series, step, isStatic: true
-            });
-          }
-        });
-      }
-    });
-    res.roster.sort((a, b) => a.order - b.order);
-    cachedStaticFeed = res.staticFeed;
-  } catch (e) { console.warn('[特勤处终端] 读取世界书失败:', e); }
-  return res;
+        if (nm.includes('赤港资讯库')) {
+          content.split(/^---+$/m).forEach(b => {
+            const t = b.trim();
+            if (!t) return;
+            const rawCh = (t.match(/渠道\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim();
+            const ch = normalizeChannel(rawCh);
+            const sr = (t.match(/系列\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim() || '';
+            let series = '', step = 1;
+            if (sr) {
+              const sm = sr.match(/^(.+?)[-#_/\s]+(\d+)$/);
+              if (sm) { series = sm[1].trim(); step = parseInt(sm[2], 10) || 1; }
+              else { series = sr; step = 1; }
+            }
+            const mo = (t.match(/月份\s*[:：]\s*([^\r\n]+)/) || [])[1];
+            const di = (t.match(/区块\s*[:：]\s*([^\r\n]+)/) || [])[1];
+            const ti = (t.match(/标题\s*[:：]\s*([^\r\n]+)/) || [])[1];
+            const co = (t.match(/内容\s*[:：]\s*([\s\S]+)/) || [])[1];
+            if (ch && ti && co) {
+              res.staticFeed.push({
+                渠道: ch, 月份: (mo || '全年').trim(), 区块: (di || '全城').trim(),
+                标题: ti.trim(), 内容: co.trim(), series, step, isStatic: true
+              });
+            }
+          });
+        }
+      });
+      res.roster.sort((a, b) => a.order - b.order);
+      cachedStaticFeed = res.staticFeed;
+    } catch (e) { console.warn('[特勤处终端] 读取世界书失败:', e); }
+    return res;
+  })();
+
+  try {
+    return await wbInFlight;
+  } finally {
+    wbInFlight = null;
+  }
 }
 
 export function matchMonth(rule, m) {
