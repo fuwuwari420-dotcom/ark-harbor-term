@@ -582,7 +582,10 @@ export function auditMessage(msg) {
         add('warn', '资讯渠道不在白名单', path, `未知渠道 "${v['渠道']}"。`, `合法渠道：${CHANNELS.join(' / ')}。`, `/资讯 渠道仅限：${CHANNELS.join('、')}。`);
       }
     }
-    if (op === 'remove' && path.startsWith('/资讯/')) {
+    if (op === 'replace' && path === '/资讯') {
+      add('warn', 'AI 覆盖了整个资讯数组', path, '禁止用 replace 覆盖 /资讯，这会冲掉现有及已锁定的资讯。', '若旧资讯被清空建议重 Roll，并提醒 AI 仅增量 add 至 /资讯/-。', '严禁使用 replace 覆盖整个 /资讯 数组，仅允许增量 add 至 /资讯/-。');
+    }
+    if (op === 'remove' && (path === '/资讯' || path.startsWith('/资讯/'))) {
       add('warn', 'AI 手动删除了旧资讯', path, '超限自动归档由前端接管，AI 不应 remove /资讯。', '可提醒 AI 勿删除 /资讯。', '严禁对 /资讯 使用 remove。');
     }
   });
