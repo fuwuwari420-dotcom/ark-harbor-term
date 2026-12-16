@@ -603,7 +603,7 @@ function renderSettings(cfg) {
   const pctT = Math.round(((cfg.termFontSize - 12) / 6) * 100);
   const pctB = Math.round(((cfg.barFontSize - 0.85) / 0.8) * 100);
   const fontPreview = `${cfg.termFontSize}px · ${Number(cfg.barFontSize).toFixed(2)}em`;
-  return `<div class="ark-sec"><span>MVU DIAGNOSTICS // 变量诊断 (${esc(TERM_VER)})</span><span style="cursor:pointer;text-decoration:underline;" id="arkCheckUpd">[检查更新]</span></div>${diag}
+  return `<div class="ark-sec"><span>MVU DIAGNOSTICS // 变量诊断</span></div>${diag}
     <div class="ark-sec"><span>DISPLAY // 窗口与导航</span></div>
     <div style="margin-bottom:8px;" class="ark-seg"><button id="arkVC" class="${cfg.viewMode === 'center' ? 'active' : ''}">居中模态</button><button id="arkVF" class="${cfg.viewMode === 'float' ? 'active' : ''}">自由浮窗</button><button id="arkVFull" class="${cfg.viewMode === 'full' ? 'active' : ''}">全屏面板</button></div>
     <div style="margin-bottom:14px;" class="ark-seg"><button id="arkM5" class="${cfg.navMode !== 4 ? 'active' : ''}">底部 5 栏</button><button id="arkM4" class="${cfg.navMode === 4 ? 'active' : ''}">底部 4 栏 + 呼吸灯</button></div>
@@ -618,7 +618,9 @@ function renderSettings(cfg) {
     </details>
     <div class="ark-sec"><span>THEME // 配色方案 (${THEMES.length})</span><label class="ark-switch-lbl"><input type="checkbox" class="ark-switch" id="arkSyncChk" ${cfg.syncTheme ? 'checked' : ''} /><span class="ark-switch-ui"></span><span>同步状态栏</span></label></div>
     <div style="margin-bottom:12px;">${renderThemeGroups(cfg.termThemeIdx, 'data-tidx')}</div>
-    ${cfg.syncTheme ? '' : `<div class="ark-sec"><span>STATUS BAR // 状态栏独立配色</span></div><div>${renderThemeGroups(cfg.barThemeIdx, 'data-bidx')}</div>`}`;
+    ${cfg.syncTheme ? '' : `<div class="ark-sec"><span>STATUS BAR // 状态栏独立配色</span></div><div>${renderThemeGroups(cfg.barThemeIdx, 'data-bidx')}</div>`}
+    <div class="ark-sec" style="margin-top:16px;"><span>TERMINAL // 终端版本</span><span>${esc(TERM_VER)}</span></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:.8em;color:var(--ark-dim);padding-bottom:4px;"><span>Ark Harbor Intranet Terminal</span><button class="ark-btn" id="arkCheckUpd">[ 检查脚本更新 ]</button></div>`;
 }
 
 function renderAll() {
