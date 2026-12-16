@@ -5,22 +5,21 @@ export const TERMINAL_CSS = `
 @keyframes arkGlitch { 0%,92%,100%{transform:translate(0);opacity:1} 94%{transform:translate(-2px,0);opacity:.7} 96%{transform:translate(2px,0);opacity:.85} }
 @keyframes arkMarquee { 0%{transform:translateX(0)} 100%{transform:translateX(-50%)} }
 
-.ark-fab {
+#ark-term-fab, .ark-fab {
   --ark-bg:#050505; --ark-acc:#00f3ff; --ark-brd:#333;
-  position:fixed; z-index:9980; width:50px; height:50px; border-radius:50% !important;
+  position:fixed !important; z-index:2147483000 !important;
+  width:50px !important; height:50px !important; border-radius:50% !important;
+  right:auto !important; bottom:auto !important; margin:0 !important;
   box-sizing:border-box; background:var(--ark-bg); color:var(--ark-acc);
   border:2px solid var(--ark-acc); font-family:Consolas,Monaco,monospace;
   display:flex; flex-direction:column; align-items:center; justify-content:center;
   cursor:pointer; user-select:none; touch-action:none; box-shadow:0 4px 16px rgba(0,0,0,.55);
-  transition:transform .24s ease, opacity .24s ease, border-color .2s ease;
+  transform:translateX(0) !important; opacity:1 !important;
+  transition:transform .22s ease, opacity .22s ease, border-color .2s ease !important;
 }
-.ark-fab.ark-drag { transition:none; opacity:1; transform:none !important; }
-.ark-fab[data-edge="right"][data-idle="yes"]:not(:hover):not(:focus-visible):not(.ark-drag) {
-  transform:translateX(56%); opacity:.45;
-}
-.ark-fab[data-edge="left"][data-idle="yes"]:not(:hover):not(:focus-visible):not(.ark-drag) {
-  transform:translateX(-56%); opacity:.45;
-}
+#ark-term-fab.ark-drag { transition:none !important; transform:translateX(0) !important; opacity:1 !important; }
+#ark-term-fab[data-edge="right"][data-tucked="1"]:not(.ark-drag) { transform:translateX(50%) !important; opacity:.45 !important; }
+#ark-term-fab[data-edge="left"][data-tucked="1"]:not(.ark-drag) { transform:translateX(-50%) !important; opacity:.45 !important; }
 .ark-fab-m { font-size:11px; font-weight:bold; letter-spacing:.8px; line-height:1.1; }
 .ark-fab-s { font-size:7px; opacity:.72; letter-spacing:.5px; margin-top:1px; }
 .ark-fab-dot {
@@ -31,12 +30,14 @@ export const TERMINAL_CSS = `
 .ark-fab-dot.show { display:block; }
 
 #ark-term-mask {
-  position:fixed; inset:0; z-index:9990; background:rgba(0,0,0,.62);
-  display:none; align-items:center; justify-content:center; border-radius:0 !important;
+  position:fixed !important; inset:auto !important;
+  margin:0 !important; transform:none !important; z-index:2147483010 !important;
+  display:none; align-items:center; justify-content:center;
+  box-sizing:border-box !important; border-radius:0 !important;
+  padding:clamp(8px, 2vw, 24px);
+  background:rgba(0,0,0,.62);
 }
-#ark-term-mask.open { display:flex; }
-#ark-term-mask.float-mode { background:transparent; pointer-events:none; display:none; }
-#ark-term-mask.float-mode.open { display:block; }
+#ark-term-mask.open { display:flex !important; }
 
 #ark-term-shell, #ark-term-shell * { border-radius:0 !important; box-shadow:none; }
 #ark-term-shell .ark-led-orb, #ark-term-shell .ark-nav-dot { border-radius:50% !important; }
@@ -52,13 +53,74 @@ export const TERMINAL_CSS = `
   font-size:14px; display:flex; flex-direction:column; position:relative; overflow:hidden;
   box-shadow:0 18px 50px rgba(0,0,0,.72) !important; pointer-events:auto;
 }
+
+/* 中心弹窗：桌面和手机都保持独立窗口，不跟随全屏模式 */
+#ark-term-mask.center-mode #ark-term-shell {
+  width:min(450px, calc(90vw - 28px)) !important;
+  height:min(684px, calc(90dvh - 28px)) !important;
+  max-width:calc(90vw - 14px) !important;
+  max-height:calc(90dvh - 14px) !important;
+  box-sizing:border-box !important;
+}
+@media (max-width: 600px) and (orientation: portrait) {
+  #ark-term-mask.center-mode { padding:12px !important; }
+  #ark-term-mask.center-mode #ark-term-shell {
+    width:calc(90vw - 22px) !important;
+    height:min(684px, calc(90dvh - 43px)) !important;
+    max-width:calc(90vw - 22px) !important;
+    max-height:calc(90dvh - 22px) !important;
+  }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  #ark-term-mask.center-mode { padding:8px !important; }
+  #ark-term-mask.center-mode #ark-term-shell {
+    width:min(450px, calc(90vw - 29px)) !important;
+    height:calc(90dvh - 14px) !important;
+    max-height:calc(90dvh - 14px) !important;
+  }
+}
+
+/* 浮动窗由 JS 按当前可视视口计算尺寸与位置 */
+#ark-term-mask.float-mode {
+  display:none; align-items:initial; justify-content:initial;
+  padding:0 !important; background:transparent !important;
+  pointer-events:none !important;
+}
+#ark-term-mask.float-mode.open { display:block !important; }
+#ark-term-mask.float-mode #ark-term-shell {
+  position:absolute !important;
+  max-width:calc(100% - 16px) !important;
+  max-height:calc(100% - 16px) !important;
+  box-sizing:border-box !important;
+  pointer-events:auto !important;
+  transition:transform .30s cubic-bezier(.22, .61, .36, 1), opacity .22s ease !important;
+  will-change:transform;
+}
+#ark-term-mask.float-mode #ark-term-shell.ark-corner-preview {
+  transform:scale(.82) !important;
+  transform-origin:var(--ark-tuck-origin, right top) !important;
+}
+#ark-term-mask.float-mode #ark-term-shell.ark-corner-tucking {
+  transform:translate(var(--ark-tuck-x, 0), var(--ark-tuck-y, 0)) scale(.66) !important;
+  transform-origin:var(--ark-tuck-origin, right top) !important;
+  opacity:.96 !important;
+  filter:brightness(1.08) saturate(1.05) !important;
+  transition:
+    transform .26s cubic-bezier(.35, 0, .2, 1),
+    opacity .14s linear,
+    filter .18s ease-out !important;
+  pointer-events:none !important;
+}
+
+/* 全屏模式单独铺满视口 */
+#ark-term-mask.full-mode { padding:0 !important; }
 #ark-term-mask.full-mode #ark-term-shell {
-  width:100vw !important; height:100dvh !important; max-width:none !important;
+  width:100% !important; height:100% !important;
+  max-width:none !important; max-height:none !important;
+  border-radius:0 !important; box-sizing:border-box !important;
   left:0 !important; top:0 !important; border-left:0; border-right:0; border-bottom:0;
 }
-#ark-term-mask.float-mode #ark-term-shell {
-  position:fixed; min-width:0; min-height:0; max-width:96vw; max-height:92dvh;
-}
+
 #ark-term-shell * { box-sizing:border-box; }
 #ark-term-shell button, #ark-term-shell input { font-family:inherit !important; }
 .ark-scan { position:absolute; inset:0; pointer-events:none; z-index:1; background:linear-gradient(rgba(0,0,0,0) 50%, var(--ark-tint) 50%); background-size:100% 2px; }
@@ -93,9 +155,11 @@ export const TERMINAL_CSS = `
 .ark-led-orb.err { background:#ff3b30; animation:arkBreatheErr 1.5s ease-in-out infinite; }
 
 #ark-resize-grip {
-  position:absolute; right:0; bottom:0; width:22px; height:22px; z-index:40;
-  cursor:nwse-resize; touch-action:none; display:none;
-  background:linear-gradient(135deg, transparent 52%, var(--ark-acc) 52%, var(--ark-acc) 62%, transparent 62%, transparent 74%, var(--ark-acc) 74%);
+  position:absolute !important; right:0 !important; bottom:0 !important;
+  width:28px !important; height:28px !important; z-index:20 !important;
+  cursor:nwse-resize !important; touch-action:none !important;
+  pointer-events:auto !important; display:none;
+  background:linear-gradient(135deg, transparent 58%, var(--ark-acc) 58%, var(--ark-acc) 66%, transparent 66%, transparent 76%, var(--ark-acc) 76%);
   opacity:.65;
 }
 #ark-term-mask.float-mode #ark-resize-grip { display:block; }
@@ -190,8 +254,8 @@ export const TERMINAL_CSS = `
   margin:11px 0 !important; padding:0 !important; border:none !important; outline:none !important; cursor:pointer !important;
   background:linear-gradient(to right, var(--ark-sys, var(--ark-acc)) 0%, var(--ark-sys, var(--ark-acc)) var(--pct, 50%), var(--ark-brd) var(--pct, 50%), var(--ark-brd) 100%) !important;
 }
-#ark-term-shell input[type="range"].ark-range::-webkit-slider-thumb { -webkit-appearance:none !important; appearance:none !important; width:5px !important; height:13px !important; background:var(--ark-sys, var(--ark-acc)) !important; border:none !important; border-radius: 0 !important; box-shadow:none !important; cursor:pointer !important; }
-#ark-term-shell input[type="range"].ark-range::-moz-range-thumb { width:5px !important; height:13px !important; background:var(--ark-sys, var(--ark-acc)) !important; border:none !important; box-shadow:none !important; cursor:pointer !important; border-radius: 0 !important; }
+#ark-term-shell input[type="range"].ark-range::-webkit-slider-thumb { -webkit-appearance:none !important; appearance:none !important; width:5px !important; height:13px !important; background:var(--ark-sys, var(--ark-acc)) !important; border:none !important; border-radius:0 !important; box-shadow:none !important; cursor:pointer !important; }
+#ark-term-shell input[type="range"].ark-range::-moz-range-thumb { width:5px !important; height:13px !important; background:var(--ark-sys, var(--ark-acc)) !important; border:none !important; box-shadow:none !important; cursor:pointer !important; border-radius:0 !important; }
 
 .ark-switch-lbl { display:inline-flex; align-items:center; gap:7px; cursor:pointer; color:var(--ark-txt); font-size:.92em; user-select:none; position:relative; }
 #ark-term-shell input[type="checkbox"].ark-switch { position:absolute !important; opacity:0 !important; width:0 !important; height:0 !important; margin:0 !important; padding:0 !important; pointer-events:none !important; }
