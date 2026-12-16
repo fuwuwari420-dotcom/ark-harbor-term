@@ -41,17 +41,23 @@ export function readChatMeta() {
   try {
     if (typeof getVariables === 'function') {
       const cv = getVariables({ type: 'chat' }) || {};
+      const lastMsg = typeof cv.$ark_feed_last_msg === 'number' ? cv.$ark_feed_last_msg : -1;
+      const lastSwipe = typeof cv.$ark_feed_last_swipe === 'number' ? cv.$ark_feed_last_swipe : 0;
+      const lastMsgSwipes = Array.isArray(cv.$ark_feed_last_swipes)
+        ? cv.$ark_feed_last_swipes.slice()
+        : (lastMsg >= 0 ? [lastSwipe] : []);
       return {
         pins: Array.isArray(cv.$ark_feed_pins) ? cv.$ark_feed_pins.slice() : [],
         archive: Array.isArray(cv.$ark_feed_archive) ? cv.$ark_feed_archive.slice() : [],
-        times: (cv.$ark_feed_times && typeof cv.$ark_feed_times === 'object') ? { ...cv.$ark_feed_times } : {},
         drawn: (cv.$ark_feed_drawn && typeof cv.$ark_feed_drawn === 'object') ? { ...cv.$ark_feed_drawn } : {},
         series: (cv.$ark_feed_series && typeof cv.$ark_feed_series === 'object') ? { ...cv.$ark_feed_series } : {},
-        lastDrawMsgId: typeof cv.$ark_feed_last_msg === 'number' ? cv.$ark_feed_last_msg : -1
+        lastDrawMsgId: lastMsg,
+        lastDrawSwipeId: lastSwipe,
+        lastMsgSwipes
       };
     }
   } catch {}
-  return { pins: [], archive: [], times: {}, drawn: {}, series: {}, lastDrawMsgId: -1 };
+  return { pins: [], archive: [], drawn: {}, series: {}, lastDrawMsgId: -1, lastDrawSwipeId: 0, lastMsgSwipes: [] };
 }
 
 export function writeChatMeta(meta) {
@@ -59,15 +65,17 @@ export function writeChatMeta(meta) {
     const payload = {
       $ark_feed_pins: meta.pins,
       $ark_feed_archive: meta.archive,
-      $ark_feed_times: meta.times,
       $ark_feed_drawn: meta.drawn,
       $ark_feed_series: meta.series,
-      $ark_feed_last_msg: meta.lastDrawMsgId
+      $ark_feed_last_msg: meta.lastDrawMsgId,
+      $ark_feed_last_swipe: meta.lastDrawSwipeId,
+      $ark_feed_last_swipes: meta.lastMsgSwipes
     };
     if (typeof insertOrAssignVariables === 'function') {
       insertOrAssignVariables(payload, { type: 'chat' });
     } else if (typeof getVariables === 'function' && typeof replaceVariables === 'function') {
       const cv = getVariables({ type: 'chat' }) || {};
+      delete cv.$ark_feed_times;
       Object.assign(cv, payload);
       replaceVariables(cv, { type: 'chat' });
     }
@@ -148,6 +156,36 @@ export function getLatestHeaderInfo() {
   return info;
 }
 
+function getMsgSwipeId(msgId) {
+  if (msgId === null || msgId === undefined) return 0;
+  try {
+    const st = window.top?.SillyTavern || pWin.SillyTavern || window.SillyTavern;
+    const m = st?.getContext?.()?.chat?.[msgId];
+    if (m && typeof m.swipe_id === 'number') return m.swipe_id;
+  } catch {}
+  return 0;
+}
+
+const getRecMsgId = v => (v && typeof v === 'object') ? v.msgId : v;
+const getRecSwipeId = v => (v && typeof v === 'object' && typeof v.swipeId === 'number') ? v.swipeId : 0;
+
+function rollbackSeries(seriesObj, shouldDrop) {
+  for (const s of Object.keys(seriesObj)) {
+    const h = seriesObj[s];
+    if (h && Array.isArray(h.history)) {
+      h.history = h.history.filter(x => !shouldDrop(x));
+      if (!h.history.length) delete seriesObj[s];
+      else {
+        const last = h.history[h.history.length - 1];
+        h.step = last.step;
+        h.msgId = last.msgId;
+      }
+    } else if (h && shouldDrop(h)) {
+      delete seriesObj[s];
+    }
+  }
+}
+
 function pickWeighted(pool) {
   const total = pool.reduce((s, x) => s + x._w, 0);
   let r = Math.random() * total;
@@ -168,6 +206,7 @@ export function syncAndTrimFeed() {
   const curTime = String(latest.stat['时间'] || '');
   const curMonth = parseInt((curTime.match(/^\d{4}-(\d{1,2})/) || [])[1], 10) || 0;
   const curDist = extractDistrict(latest.stat['当前位置']);
+  const curSwipeId = getMsgSwipeId(latest.msgId);
   const meta = readChatMeta();
   let dirty = false, mvuChanged = false;
 
@@ -179,33 +218,76 @@ export function syncAndTrimFeed() {
       return it;
     });
 
-  // 若玩家删楼回退，自动清理高于当前楼层的抽卡与系列记录
+  const rawKeys = new Set(rawFeed.map(itemKey));
+  const archKeys = new Set(meta.archive.map(itemKey));
+  const staticByKey = new Map(cachedStaticFeed.map(it => [itemKey(it), it]));
+
+  // 1. 删楼回退：清理高于当前楼层的抽卡与系列记录
   if (latest.msgId !== null && meta.lastDrawMsgId > latest.msgId) {
     for (const k of Object.keys(meta.drawn)) {
-      if (meta.drawn[k] > latest.msgId) delete meta.drawn[k];
+      if (getRecMsgId(meta.drawn[k]) > latest.msgId) delete meta.drawn[k];
     }
-    for (const s of Object.keys(meta.series)) {
-      const h = meta.series[s];
-      if (h && Array.isArray(h.history)) {
-        h.history = h.history.filter(x => x.msgId <= latest.msgId);
-        if (!h.history.length) delete meta.series[s];
-        else {
-          const last = h.history[h.history.length - 1];
-          h.step = last.step; h.msgId = last.msgId;
+    rollbackSeries(meta.series, x => x.msgId > latest.msgId);
+    meta.lastDrawMsgId = latest.msgId;
+    meta.lastDrawSwipeId = curSwipeId;
+    meta.lastMsgSwipes = [curSwipeId];
+    dirty = true;
+  } else if (latest.msgId !== null && meta.lastDrawMsgId === latest.msgId) {
+    if (meta.lastDrawSwipeId !== curSwipeId) {
+      // 2a. 同楼层切换 Swipe：释放旧 Swipe 抽出的静态名额，并为当前分支补回已存在的静态记录
+      for (const k of Object.keys(meta.drawn)) {
+        const v = meta.drawn[k];
+        if (getRecMsgId(v) === latest.msgId && getRecSwipeId(v) !== curSwipeId) delete meta.drawn[k];
+      }
+      rollbackSeries(meta.series, x => x.msgId === latest.msgId && (x.swipeId ?? 0) !== curSwipeId);
+      rawFeed.forEach(it => {
+        const k = itemKey(it);
+        const sItem = staticByKey.get(k);
+        if (!sItem) return;
+        if (!meta.drawn[k]) meta.drawn[k] = { msgId: latest.msgId, swipeId: curSwipeId };
+        if (sItem.series) {
+          const prev = meta.series[sItem.series]?.history || [];
+          if (!prev.some(x => x.step === sItem.step)) {
+            const nextHist = [...prev, { step: sItem.step, msgId: latest.msgId, swipeId: curSwipeId }]
+              .sort((a, b) => a.step - b.step);
+            const tail = nextHist[nextHist.length - 1];
+            meta.series[sItem.series] = { step: tail.step, msgId: tail.msgId, history: nextHist };
+          }
         }
-      } else if (h && h.msgId > latest.msgId) {
-        delete meta.series[s];
+      });
+      meta.lastDrawSwipeId = curSwipeId;
+      dirty = true;
+    } else {
+      // 2b. 原地重生成（Regenerate）：当前 Swipe 曾经抽出的静态条目已不在本分支与归档中
+      const vanished = Object.keys(meta.drawn).some(k => {
+        const v = meta.drawn[k];
+        return getRecMsgId(v) === latest.msgId && getRecSwipeId(v) === curSwipeId && !rawKeys.has(k) && !archKeys.has(k);
+      });
+      if (vanished) {
+        for (const k of Object.keys(meta.drawn)) {
+          const v = meta.drawn[k];
+          if (getRecMsgId(v) === latest.msgId && getRecSwipeId(v) === curSwipeId) delete meta.drawn[k];
+        }
+        rollbackSeries(meta.series, x => x.msgId === latest.msgId && (x.swipeId ?? 0) === curSwipeId);
+        meta.lastMsgSwipes = meta.lastMsgSwipes.filter(id => id !== curSwipeId);
+        dirty = true;
       }
     }
+  } else if (latest.msgId !== null && meta.lastDrawMsgId < latest.msgId) {
+    // 推进到新楼层，重置本楼已抽 Swipe 记录
     meta.lastDrawMsgId = latest.msgId;
+    meta.lastDrawSwipeId = curSwipeId;
+    meta.lastMsgSwipes = [];
     dirty = true;
   }
 
-  // 每个新楼层自动从静态库抽取写入 MVU /资讯（处于新鲜期，AI 可直接读取）
-  if (cachedStaticFeed.length && latest.msgId !== null && meta.lastDrawMsgId !== latest.msgId) {
+  // 3. 每个新楼层 / 未抽过的新 Swipe 自动从静态库抽取写入 MVU /资讯
+  if (cachedStaticFeed.length && latest.msgId !== null && !meta.lastMsgSwipes.includes(curSwipeId)) {
     meta.lastDrawMsgId = latest.msgId;
+    meta.lastDrawSwipeId = curSwipeId;
+    meta.lastMsgSwipes.push(curSwipeId);
     dirty = true;
-    // 开局第0层自动抽2~3条铺底；后续每轮随机抽 0~2 条
+
     const drawCount = latest.msgId === 0
       ? (Math.random() < 0.5 ? 2 : 3)
       : Math.floor(Math.random() * 3);
@@ -240,14 +322,14 @@ export function syncAndTrimFeed() {
       const chosen = pickWeighted(candidates);
       const ck = itemKey(chosen);
       usedKeys.add(ck);
-      meta.drawn[ck] = latest.msgId;
+      meta.drawn[ck] = { msgId: latest.msgId, swipeId: curSwipeId };
       if (chosen.series) {
         pickedSeriesThisTurn.add(chosen.series);
         const prev = meta.series[chosen.series]?.history || [];
         meta.series[chosen.series] = {
           step: chosen.step,
           msgId: latest.msgId,
-          history: [...prev, { step: chosen.step, msgId: latest.msgId }]
+          history: [...prev, { step: chosen.step, msgId: latest.msgId, swipeId: curSwipeId }]
         };
       }
       rawFeed.push({ 渠道: chosen['渠道'], 标题: chosen['标题'], 内容: chosen['内容'] });
@@ -255,7 +337,7 @@ export function syncAndTrimFeed() {
     }
   }
 
-  // 超过 FEED_MAX (15条) 时，将最早且未锁定的条目移入归档
+  // 4. 超过 FEED_MAX (15条) 时，将最早且未锁定的条目移入归档
   const kept = rawFeed.slice();
   if (kept.length > FEED_MAX && latest.msgId !== null) {
     const pinSet = new Set(meta.pins);
