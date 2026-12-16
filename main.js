@@ -38,7 +38,7 @@ const state = {
   settingsScrollTop: 0, fontFoldOpen: false, _silentCfgEmit: false,
   feedChannel: 'all', feedMode: 'active', marqueeStartAt: 0,
   roster: [], staticFeed: [], isUT: false, wbLoaded: false,
-  diagnostics: [], pings: {}, netPing: 14, _feedView: [], _bootTimers: [],
+  diagnostics: [], diagAutoJumped: false, pings: {}, netPing: 14, _feedView: [], _bootTimers: [],
   _scheduleTuck: null, _cancelTuck: null, _syncViewport: null
 };
 
@@ -60,6 +60,14 @@ function getActiveCfg() {
 function emitSilentCfg(cfg) {
   state._silentCfgEmit = true;
   try { saveCfg(cfg); } finally { state._silentCfgEmit = false; }
+}
+
+function commitCfg(cfg) {
+  saveCfg(cfg);
+  if (typeof eventEmit !== 'function') {
+    applyThemeAndFont();
+    if (state.isOpen) renderAll();
+  }
 }
 
 function syncChatBadge() {
@@ -293,7 +301,10 @@ async function openTerminal() {
     rollPings();
     syncAndTrimFeed();
     syncChatBadge();
-    if (state.diagnostics.length > 0) state.tab = 'settings';
+    if (state.diagnostics.length > 0 && !state.diagAutoJumped) {
+      state.tab = 'settings';
+      state.diagAutoJumped = true;
+    }
     const cfg = getActiveCfg();
     applyViewMode(cfg.viewMode, null);
     const mask = doc.getElementById('ark-term-mask');
@@ -597,11 +608,11 @@ function renderAll() {
     else popToast('info', '当前加载器不支持热更新检测');
   });
 
-  doc.getElementById('arkVC')?.addEventListener('click', () => { cfg.viewMode = 'center'; saveCfg(cfg); applyViewMode('center'); renderAll(); });
-  doc.getElementById('arkVF')?.addEventListener('click', () => { cfg.viewMode = 'float'; saveCfg(cfg); applyViewMode('float'); renderAll(); });
-  doc.getElementById('arkVFull')?.addEventListener('click', () => { cfg.viewMode = 'full'; saveCfg(cfg); applyViewMode('full'); renderAll(); });
-  doc.getElementById('arkM5')?.addEventListener('click', () => { cfg.navMode = 5; saveCfg(cfg); renderAll(); });
-  doc.getElementById('arkM4')?.addEventListener('click', () => { cfg.navMode = 4; saveCfg(cfg); renderAll(); });
+  doc.getElementById('arkVC')?.addEventListener('click', () => { cfg.viewMode = 'center'; applyViewMode('center'); commitCfg(cfg); });
+  doc.getElementById('arkVF')?.addEventListener('click', () => { cfg.viewMode = 'float'; applyViewMode('float'); commitCfg(cfg); });
+  doc.getElementById('arkVFull')?.addEventListener('click', () => { cfg.viewMode = 'full'; applyViewMode('full'); commitCfg(cfg); });
+  doc.getElementById('arkM5')?.addEventListener('click', () => { cfg.navMode = 5; commitCfg(cfg); });
+  doc.getElementById('arkM4')?.addEventListener('click', () => { cfg.navMode = 4; commitCfg(cfg); });
 
   doc.getElementById('arkBadgeIn')?.addEventListener('input', e => {
     const val = writeChatBadge(e.target.value);
@@ -612,8 +623,7 @@ function renderAll() {
   doc.getElementById('arkRandBadge')?.addEventListener('click', () => {
     const val = writeChatBadge(`PSB-${Math.floor(Math.random() * 10) + 78}-${Math.floor(Math.random() * 9000) + 1000}`);
     cfg.badgeId = val;
-    saveCfg(cfg);
-    renderAll();
+    commitCfg(cfg);
   });
   doc.getElementById('arkFontFold')?.addEventListener('toggle', e => {
     state.fontFoldOpen = !!e.target.open;
@@ -635,9 +645,9 @@ function renderAll() {
     emitSilentCfg(cfg); syncStatusBars();
   });
 
-  doc.getElementById('arkSyncChk')?.addEventListener('change', e => { cfg.syncTheme = e.target.checked; if (cfg.syncTheme) cfg.barThemeIdx = cfg.termThemeIdx; saveCfg(cfg); renderAll(); });
-  body.querySelectorAll('[data-tidx]').forEach(sw => sw.addEventListener('click', () => { cfg.termThemeIdx = parseInt(sw.dataset.tidx, 10); if (cfg.syncTheme) cfg.barThemeIdx = cfg.termThemeIdx; saveCfg(cfg); applyThemeAndFont(); renderAll(); }));
-  body.querySelectorAll('[data-bidx]').forEach(sw => sw.addEventListener('click', () => { cfg.barThemeIdx = parseInt(sw.dataset.bidx, 10); saveCfg(cfg); renderAll(); }));
+  doc.getElementById('arkSyncChk')?.addEventListener('change', e => { cfg.syncTheme = e.target.checked; if (cfg.syncTheme) cfg.barThemeIdx = cfg.termThemeIdx; commitCfg(cfg); });
+  body.querySelectorAll('[data-tidx]').forEach(sw => sw.addEventListener('click', () => { cfg.termThemeIdx = parseInt(sw.dataset.tidx, 10); if (cfg.syncTheme) cfg.barThemeIdx = cfg.termThemeIdx; commitCfg(cfg); }));
+  body.querySelectorAll('[data-bidx]').forEach(sw => sw.addEventListener('click', () => { cfg.barThemeIdx = parseInt(sw.dataset.bidx, 10); commitCfg(cfg); }));
   doc.getElementById('arkCopyFix')?.addEventListener('click', e => {
     const hints = [...new Set(state.diagnostics.map(d => d.promptHint))];
     const txt = '请按规则修正上一轮变量输出：\n' + hints.map((h, i) => `${i + 1}. ${h}`).join('\n');
@@ -975,6 +985,7 @@ if (typeof eventOn === 'function') {
   eventOn('mag_command_parsed', (v, c, msg) => {
     if (!isAlive()) return;
     state.diagnostics = auditMessage(msg);
+    state.diagAutoJumped = false;
     updateAlerts();
     const errs = state.diagnostics.filter(d => d.level === 'error').length;
     const warns = state.diagnostics.filter(d => d.level === 'warn').length;
@@ -1016,6 +1027,7 @@ if (typeof eventOn === 'function') {
         if (!isAlive()) return;
         if (ev === 'CHAT_CHANGED') {
           state.diagnostics = [];
+          state.diagAutoJumped = false;
           state.wbLoaded = false;
           syncChatBadge();
           setTimeout(() => { if (isAlive()) syncChatBadge(); }, 280);
