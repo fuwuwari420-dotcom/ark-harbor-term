@@ -70,7 +70,7 @@ export const ANIMATIONS_CSS = `
   animation: arkFabRing .6s cubic-bezier(.15, .7, .3, 1);
 }
 
-/* ==================== 4. 待机 1A 打字机步进省略号 ==================== */
+/* ==================== 4. 待机打字机步进省略号 ==================== */
 @keyframes arkDotsStep {
   0%   { content: ""; }
   25%  { content: "."; }
@@ -83,7 +83,7 @@ export const ANIMATIONS_CSS = `
   animation: arkDotsStep 1.8s steps(1) infinite;
 }
 
-/* ==================== 5. 统一平滑抽屉（大任务 maj / 子阶段 task / 设置字号）+ 1A 悬停微阻尼 ==================== */
+/* ==================== 5. 统一平滑抽屉（大任务 maj / 子阶段 task / 设置字号）+ 悬停微阻尼 ==================== */
 .ark-drawer {
   display: grid; grid-template-rows: 1fr; opacity: 1;
   transition: grid-template-rows .22s ease, opacity .18s ease;
@@ -127,7 +127,7 @@ export const ANIMATIONS_CSS = `
   padding-left: 13px; border-left-color: var(--ark-acc);
 }
 
-/* ==================== 6. 队友 3 格硬像素信号柱（无发光） ==================== */
+/* ==================== 6. 队友 3 格硬像素信号柱 ==================== */
 @keyframes arkBarMidTwitch {
   0%, 90%, 100% { opacity: .9; }
   93%           { opacity: .18; }
@@ -402,11 +402,11 @@ export function createUtGlitchController(getShellEl) {
         : word;
 
       const inserted = [];
-      if (start > 0) inserted.push(document.createTextNode(text.slice(0, start)));
+      if (start > 0) inserted.push(ownerDoc.createTextNode(text.slice(0, start)));
       inserted.push(span);
-      if (start + len < text.length) inserted.push(document.createTextNode(text.slice(start + len)));
+      if (start + len < text.length) inserted.push(ownerDoc.createTextNode(text.slice(start + len)));
 
-      const frag = document.createDocumentFragment();
+      const frag = ownerDoc.createDocumentFragment();
       inserted.forEach(n => frag.appendChild(n));
       parent.replaceChild(frag, origNode);
       records.push({ parent, origNode, inserted });
