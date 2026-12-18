@@ -53,6 +53,7 @@ const state = {
 const utGlitch = createUtGlitchController(() => doc.getElementById('ark-term-shell'));
 let fabWaitFallbackTimer = null;
 let diagToastTimer = null;
+let pingReqTimer = null;
 let chatLoadMuteUntil = Date.now() + 1800;
 
 const isOffDuty = stat => /下班|休假/.test(String(stat?.['执勤状态'] || ''));
@@ -176,27 +177,36 @@ function saveFloatPos(left, top) {
   try { topWin.localStorage.setItem(FLOAT_POS_KEY, JSON.stringify({ left, top })); } catch {}
 }
 
-function syncStatusBarPing() {
-  topWin.__arkNetStatus = { ping: state.netPing, isUT: state.isUT };
-  const targets = [];
-  doc.querySelectorAll('iframe').forEach(ifr => {
-    try {
-      const d = ifr.contentDocument;
-      const wrap = d?.getElementById('arkStatusWrap');
-      const pEl = d?.getElementById('arkPing');
-      if (wrap && pEl) targets.push({ wrap, pEl });
-    } catch {}
-  });
-  targets.slice(-PING_SYNC_COUNT).forEach(({ wrap, pEl }) => {
-    if (wrap.classList.contains('syncing')) return;
-    if (state.isUT) {
-      pEl.textContent = 'PING: 0ms // DRIFT';
-      pEl.classList.add('ark-ping-drift');
-    } else {
-      pEl.textContent = `PING: ${state.netPing}ms`;
-      pEl.classList.remove('ark-ping-drift');
+function getRecentStatusMinId() {
+  try {
+    if (typeof getLastMessageId !== 'function') return -1;
+    const lastId = getLastMessageId();
+    const start = Math.max(0, lastId - 30);
+    if (typeof getChatMessages === 'function') {
+      const msgs = getChatMessages(start + '-' + lastId) || [];
+      let found = 0;
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        if (/<status_ark>/i.test(msgs[i]?.message || '')) {
+          found++;
+          if (found >= PING_SYNC_COUNT) return msgs[i].message_id ?? (start + i);
+        }
+      }
+      return -1;
     }
-  });
+    return Math.max(0, lastId - 10);
+  } catch { return -1; }
+}
+
+function syncStatusBarPing() {
+  const payload = {
+    ping: state.netPing,
+    isUT: state.isUT,
+    minMsgId: getRecentStatusMinId()
+  };
+  try { topWin.__arkNetStatus = payload; } catch {}
+  if (typeof eventEmit === 'function') {
+    eventEmit('ark_ping_update', payload);
+  }
 }
 
 function syncStatusBars() {
@@ -357,7 +367,7 @@ async function openTerminal() {
     state._tuckedBallRect = null;
     state.isOpen = true;
     state._cancelTuck?.();
-    await ensureWB(false);
+    await ensureWB(true);
     if (!isAlive()) return;
     rollPings();
     if (!isStreamingBusy()) syncAndTrimFeed();
@@ -1124,6 +1134,7 @@ function mount() {
     cancelTuck();
     clearTimeout(fabWaitFallbackTimer);
     clearTimeout(diagToastTimer);
+    clearTimeout(pingReqTimer);
     clearInterval(pingTimer);
     clearInterval(utInterval);
     utGlitch.revert();
@@ -1153,6 +1164,11 @@ if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', mount
 else mount();
 
 if (typeof eventOn === 'function') {
+  eventOn('ark_ping_request', () => {
+    if (!isAlive()) return;
+    clearTimeout(pingReqTimer);
+    pingReqTimer = setTimeout(() => { if (isAlive()) syncStatusBarPing(); }, 120);
+  });
   eventOn('mag_command_parsed', (v, c, msg) => {
     if (!isAlive()) return;
     if (isOpeningGreeting(msg)) {
