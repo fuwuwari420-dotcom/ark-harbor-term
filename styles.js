@@ -176,11 +176,9 @@ export const TERMINAL_CSS = `
 .ark-off-strip { font-size:.72em; letter-spacing:1px; color:var(--ark-sys, var(--ark-acc)); border-left:2px solid var(--ark-sys, var(--ark-acc)); padding:3px 8px; margin-bottom:10px; background:var(--ark-anc-bg); }
 
 .ark-case { border:1px solid var(--ark-brd); border-left:3px solid var(--ark-acc); padding:10px; margin-bottom:12px; background:var(--ark-anc-bg); }
-.ark-maj-sum { display:flex; justify-content:space-between; align-items:center; color:var(--ark-hi); font-weight:bold; font-size:.98em; }
 .ark-caret { font-size:.68em; color:var(--ark-dim); transition:transform .18s ease; display:inline-block; }
 .ark-maj-deco { font-size:.66em; color:var(--ark-sys, var(--ark-acc)); letter-spacing:1.2px; margin:3px 0 8px; opacity:.82; }
 .ark-tas-wrap { padding-left:12px; margin-top:5px; border-left:1px solid var(--ark-brd); }
-.ark-tas-sum { color:var(--ark-txt); font-weight:bold; font-size:.88em; margin-bottom:4px; }
 .ark-act-row { padding-left:10px; margin-bottom:6px; }
 .ark-act-txt { font-size:.84em; color:var(--ark-hi); }
 .ark-act-loc { font-size:.68em; color:var(--ark-dim); margin-top:2px; padding-left:10px; }
