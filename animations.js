@@ -10,18 +10,14 @@ export const ANIM_SVG_DEFS = `
 export const ANIMATIONS_CSS = `
 /* ==================== 1. 原版保留 / 去光整合的关键帧 ==================== */
 @keyframes arkBlink { 0%{opacity:1} 50%{opacity:.28} 100%{opacity:1} }
-/* 顶栏 SYS 呼吸灯：保留呼吸，已去除原版 box-shadow 发光 */
 @keyframes arkBreatheOk { 0%,100%{opacity:.45} 50%{opacity:1} }
 @keyframes arkBreatheErr { 0%,100%{opacity:.4} 50%{opacity:1} }
-/* 原版 UT 闪烁（span 上仅闪透明度，开机 ERR div 上横抖） */
 @keyframes arkGlitch { 0%,92%,100%{transform:translate(0);opacity:1} 94%{transform:translate(-2px,0);opacity:.7} 96%{transform:translate(2px,0);opacity:.85} }
-/* 红季跑马灯 */
 @keyframes arkMarquee { 0%{transform:translateX(0)} 100%{transform:translateX(-50%)} }
 
 .ark-led-orb.ok { animation: arkBreatheOk 2.6s ease-in-out infinite; }
 .ark-led-orb.err { animation: arkBreatheErr 1.5s ease-in-out infinite; }
 .ark-boot-err { animation: arkGlitch .35s linear 2; }
-/* UT 文本保持与常规一致的 var(--ark-dim)，不变色 */
 .ark-ut-glitch { animation: arkGlitch 4.5s infinite; }
 .ark-red-track { animation: arkMarquee 22s linear infinite; }
 .ark-red-ticker:hover .ark-red-track { animation-play-state: paused; }
@@ -46,14 +42,14 @@ export const ANIMATIONS_CSS = `
 }
 .ark-tab-fade { animation: arkTabFade .16s ease-out; }
 
-/* ==================== 3. 悬浮球：报错纯缩放 + 等待呼吸 + 落盘单次环 ==================== */
+/* ==================== 3. 悬浮球：报错红点纯缩放 + 等待纯透明度呼吸 + 成功落盘环 ==================== */
 @keyframes arkDotPulse {
   0%, 100% { transform: scale(.92); }
   50%      { transform: scale(1.22); }
 }
 @keyframes arkFabWait {
-  0%, 100% { border-color: var(--ark-acc); opacity: 1; }
-  50%      { border-color: var(--ark-brd); opacity: .5; }
+  0%, 100% { opacity: 1; }
+  50%      { opacity: .52; }
 }
 @keyframes arkFabRing {
   0%   { transform: scale(1); opacity: .85; }
@@ -87,20 +83,38 @@ export const ANIMATIONS_CSS = `
   animation: arkDotsStep 1.8s steps(1) infinite;
 }
 
-/* ==================== 5. 任务页：平滑抽屉收折 + 1A 悬停微阻尼 ==================== */
-.ark-tas-head {
-  all: unset; box-sizing: border-box; width: 100%;
-  display: flex; justify-content: space-between; align-items: center;
-  cursor: pointer; color: var(--ark-txt); font-weight: bold; font-size: .88em;
-  margin-bottom: 4px;
-}
-.ark-tas-head:hover { color: var(--ark-hi); }
-.ark-tas-drawer {
+/* ==================== 5. 统一平滑抽屉（大任务 maj / 子阶段 task / 设置字号）+ 1A 悬停微阻尼 ==================== */
+.ark-drawer {
   display: grid; grid-template-rows: 1fr; opacity: 1;
   transition: grid-template-rows .22s ease, opacity .18s ease;
 }
-.ark-tas-drawer.collapsed { grid-template-rows: 0fr; opacity: 0; }
-.ark-tas-drawer-inner { overflow: hidden; }
+.ark-drawer.collapsed { grid-template-rows: 0fr; opacity: 0; }
+.ark-drawer-inner { overflow: hidden; }
+
+.ark-maj-head {
+  all: unset; box-sizing: border-box; width: 100%;
+  display: flex; justify-content: space-between; align-items: center;
+  color: var(--ark-hi); font-weight: bold; font-size: .98em;
+  cursor: pointer; user-select: none;
+}
+.ark-case.is-collapsed .ark-caret { transform: rotate(-90deg); }
+
+.ark-tas-head {
+  all: unset; box-sizing: border-box; width: 100%; display: block;
+  cursor: pointer; color: var(--ark-txt); font-weight: bold; font-size: .88em;
+  margin-bottom: 4px; user-select: none;
+}
+.ark-tas-head:hover { color: var(--ark-hi); }
+
+.ark-fold-head {
+  all: unset; box-sizing: border-box; width: 100%;
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: .72em; color: var(--ark-acc); letter-spacing: 1.3px;
+  margin: 2px 0 0; border-bottom: 1px dashed var(--ark-brd) !important;
+  padding-bottom: 4px; cursor: pointer; user-select: none;
+}
+.ark-fold:not(.is-open) .ark-fold-caret { transform: rotate(-90deg); }
+.ark-fold .ark-fold-body { padding: 9px 0 0; }
 
 #ark-term-shell .ark-case { transition: border-color .15s ease; }
 #ark-term-shell .ark-case:hover { border-color: var(--ark-anc-bd); }
@@ -149,7 +163,6 @@ export const ANIMATIONS_CSS = `
 }
 .ark-ch-ico svg { width: 11px; height: 11px; display: block; overflow: visible; }
 
-/* 内网通报：安保盾自上而下竖直硬切扫纹 */
 @keyframes arkShieldDown {
   0%, 66%   { transform: translateY(-4px); opacity: 0; }
   68%       { opacity: .92; }
@@ -158,7 +171,6 @@ export const ANIMATIONS_CSS = `
 }
 .ark-shield-scan { animation: arkShieldDown 3.0s linear infinite; }
 
-/* 官方公告：6:4 喇叭版 3（双拍轻仰播报，平头细弧） */
 @keyframes arkHornBody {
   0%, 52%, 100% { transform: rotate(0deg); }
   56% { transform: rotate(-9deg); }
@@ -174,7 +186,6 @@ export const ANIMATIONS_CSS = `
 .ark-horn-a2   { animation: arkHornA2 2.6s steps(1, end) infinite; }
 .ark-horn-a3   { animation: arkHornA3 2.6s steps(1, end) infinite; }
 
-/* 新闻电台：3 根均衡器音柱 */
 @keyframes arkEq1 { 0%,100%{height:3px} 50%{height:8px} }
 @keyframes arkEq2 { 0%,100%{height:7px} 50%{height:3px} }
 @keyframes arkEq3 { 0%,100%{height:4px} 50%{height:9px} }
@@ -186,19 +197,18 @@ export const ANIMATIONS_CSS = `
 .ark-eq-mini i:nth-child(2) { animation: arkEq2 .85s ease-in-out infinite; }
 .ark-eq-mini i:nth-child(3) { animation: arkEq3 1.25s ease-in-out infinite; }
 
-/* 同城招聘：标准开口扳手快速敲两下 */
 @keyframes arkWrenchKnock {
-  0%, 64%, 100% { transform: rotate(0deg); }
-  67%   { transform: rotate(-24deg); }
-  70%   { transform: rotate(8deg); }
-  72.5% { transform: rotate(-2deg); }
-  75.5% { transform: rotate(-24deg); }
-  78.5% { transform: rotate(8deg); }
-  81.5% { transform: rotate(0deg); }
+  0%, 58% { transform: rotate(0deg); animation-timing-function: ease-out; }
+  62.5%   { transform: rotate(-21deg); animation-timing-function: cubic-bezier(.55, 0, .95, .45); }
+  66%     { transform: rotate(6deg); animation-timing-function: ease-out; }
+  69%     { transform: rotate(-2deg); animation-timing-function: ease-out; }
+  73.5%   { transform: rotate(-21deg); animation-timing-function: cubic-bezier(.55, 0, .95, .45); }
+  77%     { transform: rotate(6deg); animation-timing-function: ease-out; }
+  81.5%   { transform: rotate(0deg); }
+  100%    { transform: rotate(0deg); }
 }
-.ark-wrench-svg { transform-origin: 22% 78%; animation: arkWrenchKnock 2.4s linear infinite; }
+.ark-wrench-svg { transform-origin: 22% 78%; animation: arkWrenchKnock 2.7s infinite; }
 
-/* 网络论坛：气泡上下轻浮 + 内部 ... 步进打字 */
 @keyframes arkBubbleNod { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-1px)} }
 @keyframes arkFbD1 { 0%,18%{opacity:0} 19%,84%{opacity:1} 85%,100%{opacity:0} }
 @keyframes arkFbD2 { 0%,38%{opacity:0} 39%,84%{opacity:1} 85%,100%{opacity:0} }
@@ -208,7 +218,6 @@ export const ANIMATIONS_CSS = `
 .ark-fb-d2 { animation: arkFbD2 1.9s steps(1, end) infinite; }
 .ark-fb-d3 { animation: arkFbD3 1.9s steps(1, end) infinite; }
 
-/* 娱乐资讯：正圆形 LIVE 呼吸点 */
 @keyframes arkLiveDot { 0%,100%{opacity:.35} 50%{opacity:1} }
 #ark-term-shell .ch-tag .ark-live-dot {
   width: 5px !important; height: 5px !important;
@@ -217,7 +226,6 @@ export const ANIMATIONS_CSS = `
   animation: arkLiveDot 2s ease-in-out infinite;
 }
 
-/* 暗网频道：2×2 密钥矩阵异步跳动 */
 @keyframes arkMatrix1 { 0%,45%,100%{opacity:.25} 50%,80%{opacity:1} }
 @keyframes arkMatrix2 { 0%,20%,75%,100%{opacity:1} 35%,65%{opacity:.2} }
 .ark-enc-matrix {
@@ -229,7 +237,6 @@ export const ANIMATIONS_CSS = `
 .ark-enc-matrix i:nth-child(3) { animation: arkMatrix2 2.5s infinite reverse; }
 .ark-enc-matrix i:nth-child(4) { animation: arkMatrix1 1.9s infinite .4s; }
 
-/* 资讯 LOCK 上锁左内框微扫光 */
 @keyframes arkLockFlash {
   0%   { box-shadow: inset 4px 0 0 var(--ark-sys, var(--ark-acc)), 0 0 12px var(--ark-anc-bd); }
   100% { box-shadow: none; }
@@ -309,7 +316,6 @@ export function triggerFabSyncPulse(fab) {
   setTimeout(() => fab.classList.remove('ark-fab-pulsed'), 650);
 }
 
-// UT 全局随机字词微故障控制器（A微错位 + B瞬乱码随机混出，逐节点 100% 精确回滚）
 export function createUtGlitchController(getShellEl) {
   let activeRevert = null;
   let timer = null;
