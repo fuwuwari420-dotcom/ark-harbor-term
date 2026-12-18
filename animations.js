@@ -1,5 +1,5 @@
-export const FX_SVG_DEFS = `
-<svg id="ark-fx-defs" style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;" aria-hidden="true">
+export const ANIM_SVG_DEFS = `
+<svg id="ark-anim-defs" style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;" aria-hidden="true">
   <defs>
     <clipPath id="arkShieldClip" clipPathUnits="userSpaceOnUse">
       <path d="M12 2L4 5v6c0 5.5 3.4 9.3 8 11 4.6-1.7 8-5.5 8-11V5l-8-3z"/>
@@ -7,8 +7,26 @@ export const FX_SVG_DEFS = `
   </defs>
 </svg>`;
 
-export const FX_CSS = `
-/* ==================== 1. 全局 CRT 慢速扫描带 & 切页淡入 ==================== */
+export const ANIMATIONS_CSS = `
+/* ==================== 1. 原版保留 / 去光整合的关键帧 ==================== */
+@keyframes arkBlink { 0%{opacity:1} 50%{opacity:.28} 100%{opacity:1} }
+/* 顶栏 SYS 呼吸灯：保留呼吸，已去除原版 box-shadow 发光 */
+@keyframes arkBreatheOk { 0%,100%{opacity:.45} 50%{opacity:1} }
+@keyframes arkBreatheErr { 0%,100%{opacity:.4} 50%{opacity:1} }
+/* 原版 UT 闪烁（span 上仅闪透明度，开机 ERR div 上横抖） */
+@keyframes arkGlitch { 0%,92%,100%{transform:translate(0);opacity:1} 94%{transform:translate(-2px,0);opacity:.7} 96%{transform:translate(2px,0);opacity:.85} }
+/* 红季跑马灯 */
+@keyframes arkMarquee { 0%{transform:translateX(0)} 100%{transform:translateX(-50%)} }
+
+.ark-led-orb.ok { animation: arkBreatheOk 2.6s ease-in-out infinite; }
+.ark-led-orb.err { animation: arkBreatheErr 1.5s ease-in-out infinite; }
+.ark-boot-err { animation: arkGlitch .35s linear 2; }
+/* UT 文本保持与常规一致的 var(--ark-dim)，不变色 */
+.ark-ut-glitch { animation: arkGlitch 4.5s infinite; }
+.ark-red-track { animation: arkMarquee 22s linear infinite; }
+.ark-red-ticker:hover .ark-red-track { animation-play-state: paused; }
+
+/* ==================== 2. 全局 CRT 慢速扫描带 & 切页淡入 ==================== */
 @keyframes arkCrtSweep {
   0%   { top: -24%; opacity: 0; }
   10%  { opacity: .045; }
@@ -28,7 +46,7 @@ export const FX_CSS = `
 }
 .ark-tab-fade { animation: arkTabFade .16s ease-out; }
 
-/* ==================== 2. 悬浮球：报错纯缩放 + 等待呼吸 + 落盘单次环 ==================== */
+/* ==================== 3. 悬浮球：报错纯缩放 + 等待呼吸 + 落盘单次环 ==================== */
 @keyframes arkDotPulse {
   0%, 100% { transform: scale(.92); }
   50%      { transform: scale(1.22); }
@@ -56,7 +74,7 @@ export const FX_CSS = `
   animation: arkFabRing .6s cubic-bezier(.15, .7, .3, 1);
 }
 
-/* ==================== 3. 待机 1A 打字机步进省略号 ==================== */
+/* ==================== 4. 待机 1A 打字机步进省略号 ==================== */
 @keyframes arkDotsStep {
   0%   { content: ""; }
   25%  { content: "."; }
@@ -69,7 +87,7 @@ export const FX_CSS = `
   animation: arkDotsStep 1.8s steps(1) infinite;
 }
 
-/* ==================== 4. 任务页：平滑抽屉收折 + 1A 悬停微阻尼 ==================== */
+/* ==================== 5. 任务页：平滑抽屉收折 + 1A 悬停微阻尼 ==================== */
 .ark-tas-head {
   all: unset; box-sizing: border-box; width: 100%;
   display: flex; justify-content: space-between; align-items: center;
@@ -94,7 +112,7 @@ export const FX_CSS = `
   padding-left: 13px; border-left-color: var(--ark-acc);
 }
 
-/* ==================== 5. 队友 3 格硬像素信号柱（无发光） ==================== */
+/* ==================== 6. 队友 3 格硬像素信号柱（无发光） ==================== */
 @keyframes arkBarMidTwitch {
   0%, 90%, 100% { opacity: .9; }
   93%           { opacity: .18; }
@@ -115,25 +133,16 @@ export const FX_CSS = `
 .ark-sig-bars i:nth-child(1) { height: 3px; }
 .ark-sig-bars i:nth-child(2) { height: 6px; }
 .ark-sig-bars i:nth-child(3) { height: 9px; }
-/* 满格(<180ms)：纯色绝对静止 */
 .ark-sig-bars.s3 i { background: var(--ark-acc); opacity: 1; }
-/* 二格(180~599ms)：第2格 3.8s 偶发单次跳脉 */
 .ark-sig-bars.s2 i:nth-child(1) { opacity: .9; }
 .ark-sig-bars.s2 i:nth-child(2) { animation: arkBarMidTwitch 3.8s infinite; }
 .ark-sig-bars.s2 i:nth-child(3) { opacity: .18; }
-/* 一格(>=600ms)：最底格低频警示慢闪 */
 .ark-sig-bars.s1 i:nth-child(1) { background: #f59e0b; animation: arkBarWarn 1.35s ease-in-out infinite; }
 .ark-sig-bars.s1 i:nth-child(2),
 .ark-sig-bars.s1 i:nth-child(3) { opacity: .16; }
-/* 离场：压平熄灭 */
 .ark-sig-bars.s0 i { height: 2px !important; background: var(--ark-dim); opacity: .45; }
 
-/* ==================== 6. 资讯：7 大渠道图标动效 & 上锁扫光 ==================== */
-#ark-term-shell .ch-tag {
-  display: inline-flex; align-items: center;
-  background: var(--ark-bg) !important;
-  padding: 2px 6px;
-}
+/* ==================== 7. 资讯：7 大渠道图标动效 & 上锁扫光 ==================== */
 .ark-ch-ico {
   display: inline-flex; align-items: center; justify-content: center;
   margin-right: 5px; flex-shrink: 0;
@@ -199,7 +208,7 @@ export const FX_CSS = `
 .ark-fb-d2 { animation: arkFbD2 1.9s steps(1, end) infinite; }
 .ark-fb-d3 { animation: arkFbD3 1.9s steps(1, end) infinite; }
 
-/* 娱乐资讯：正圆形 LIVE 呼吸点（强制覆盖全局 border-radius:0） */
+/* 娱乐资讯：正圆形 LIVE 呼吸点 */
 @keyframes arkLiveDot { 0%,100%{opacity:.35} 50%{opacity:1} }
 #ark-term-shell .ch-tag .ark-live-dot {
   width: 5px !important; height: 5px !important;
@@ -229,7 +238,7 @@ export const FX_CSS = `
   animation: arkLockFlash .42s ease-out;
 }
 
-/* ==================== 7. UT 全局随机字词微故障 ==================== */
+/* ==================== 8. UT 全局随机字词微故障 ==================== */
 .ark-ut-word-shift {
   display: inline-block;
   transform: translateY(-1.2px) skewX(-2deg);
@@ -362,11 +371,11 @@ export function createUtGlitchController(getShellEl) {
         : word;
 
       const inserted = [];
-      if (start > 0) inserted.push(ownerDoc.createTextNode(text.slice(0, start)));
+      if (start > 0) inserted.push(document.createTextNode(text.slice(0, start)));
       inserted.push(span);
-      if (start + len < text.length) inserted.push(ownerDoc.createTextNode(text.slice(start + len)));
+      if (start + len < text.length) inserted.push(document.createTextNode(text.slice(start + len)));
 
-      const frag = ownerDoc.createDocumentFragment();
+      const frag = document.createDocumentFragment();
       inserted.forEach(n => frag.appendChild(n));
       parent.replaceChild(frag, origNode);
       records.push({ parent, origNode, inserted });
