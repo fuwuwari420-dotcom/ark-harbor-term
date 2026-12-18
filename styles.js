@@ -8,12 +8,12 @@ export const TERMINAL_CSS = `
   border:2px solid var(--ark-acc); font-family:Consolas,Monaco,monospace;
   display:flex; flex-direction:column; align-items:center; justify-content:center;
   cursor:pointer; user-select:none; touch-action:none; box-shadow:0 4px 16px rgba(0,0,0,.55);
-  transform:translateX(0) !important; opacity:1 !important;
+  transform:translateX(0) !important; opacity:1;
   transition:transform .22s ease, opacity .22s ease, border-color .2s ease !important;
 }
 #ark-term-fab.ark-drag { transition:none !important; transform:translateX(0) !important; opacity:1 !important; }
-#ark-term-fab[data-edge="right"][data-tucked="1"]:not(.ark-drag) { transform:translateX(50%) !important; opacity:.45 !important; }
-#ark-term-fab[data-edge="left"][data-tucked="1"]:not(.ark-drag) { transform:translateX(-50%) !important; opacity:.45 !important; }
+#ark-term-fab[data-edge="right"][data-tucked="1"]:not(.ark-drag):not(.ark-fab-waiting):not(.ark-fab-pulsed) { transform:translateX(50%) !important; opacity:.45 !important; }
+#ark-term-fab[data-edge="left"][data-tucked="1"]:not(.ark-drag):not(.ark-fab-waiting):not(.ark-fab-pulsed) { transform:translateX(-50%) !important; opacity:.45 !important; }
 .ark-fab-m { font-size:11px; font-weight:bold; letter-spacing:.8px; line-height:1.1; }
 .ark-fab-s { font-size:7px; opacity:.72; letter-spacing:.5px; margin-top:1px; }
 .ark-fab-dot {
