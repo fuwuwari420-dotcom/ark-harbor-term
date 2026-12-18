@@ -35,7 +35,7 @@ export function itemKey(it) {
 export function popToast(type, msg) {
   const t = pWin.toastr || window.toastr;
   if (t && typeof t[type] === 'function') {
-    t[type](msg, '特勤处终端', { timeOut: 7000, positionClass: 'toast-top-right' });
+    t[type](msg, '特勤处终端', { timeOut: 7000, positionClass: 'toast-top-right', preventDuplicates: true });
   }
 }
 
@@ -129,7 +129,6 @@ export function getLatestStatData() {
   return { stat: null, msgId: null, fullVars: null };
 }
 
-// 识别本轮最新楼层中“新加入”的资讯 key 集合（用于控制仅本轮新消息带渠道图标）
 export function getLatestNewFeedKeys(latestObj) {
   const latest = latestObj || getLatestStatData();
   const out = new Set();
@@ -309,7 +308,6 @@ export function syncAndTrimFeed() {
     const archKeys = new Set(meta.archive.map(itemKey));
     const staticByKey = new Map(cachedStaticFeed.map(it => [itemKey(it), it]));
 
-    // 1. 删楼回退：清理高于当前楼层的抽卡与系列记录
     if (latest.msgId !== null && meta.lastDrawMsgId > latest.msgId) {
       for (const k of Object.keys(meta.drawn)) {
         if (getRecMsgId(meta.drawn[k]) > latest.msgId) delete meta.drawn[k];
@@ -321,7 +319,6 @@ export function syncAndTrimFeed() {
       dirty = true;
     } else if (latest.msgId !== null && meta.lastDrawMsgId === latest.msgId) {
       if (meta.lastDrawSwipeId !== curSwipeId) {
-        // 2a. 同楼层切换 Swipe：释放旧 Swipe 抽出的静态名额，并为当前分支补回已存在的静态记录
         for (const k of Object.keys(meta.drawn)) {
           const v = meta.drawn[k];
           if (getRecMsgId(v) === latest.msgId && getRecSwipeId(v) !== curSwipeId) delete meta.drawn[k];
@@ -345,7 +342,6 @@ export function syncAndTrimFeed() {
         meta.lastDrawSwipeId = curSwipeId;
         dirty = true;
       } else {
-        // 2b. 原地重生成（Regenerate）：当前 Swipe 曾经抽出的静态条目已不在本分支与归档中
         const vanished = Object.keys(meta.drawn).some(k => {
           const v = meta.drawn[k];
           return getRecMsgId(v) === latest.msgId && getRecSwipeId(v) === curSwipeId && !rawKeys.has(k) && !archKeys.has(k);
@@ -367,7 +363,6 @@ export function syncAndTrimFeed() {
       dirty = true;
     }
 
-    // 3. 每个新楼层 / 未抽过的新 Swipe 自动从静态库抽取写入 MVU /资讯
     if (cachedStaticFeed.length && latest.msgId !== null && !meta.lastMsgSwipes.includes(curSwipeId)) {
       meta.lastDrawMsgId = latest.msgId;
       meta.lastDrawSwipeId = curSwipeId;
@@ -421,7 +416,6 @@ export function syncAndTrimFeed() {
       }
     }
 
-    // 4. 超过 FEED_MAX (15条) 时，将最早且未锁定的条目移入归档
     const kept = rawFeed.slice();
     if (kept.length > FEED_MAX && latest.msgId !== null) {
       const pinSet = new Set(meta.pins);
