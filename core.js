@@ -1,4 +1,3 @@
-
 import { pWin } from './themes.js';
 
 export const META_MARK = '$__META_EXTENSIBLE__$';
@@ -90,13 +89,14 @@ export function writeChatMeta(meta) {
       $ark_feed_last_swipe: meta.lastDrawSwipeId,
       $ark_feed_last_swipes: meta.lastMsgSwipes
     };
-    if (typeof insertOrAssignVariables === 'function') {
-      insertOrAssignVariables(payload, { type: 'chat' });
-    } else if (typeof getVariables === 'function' && typeof replaceVariables === 'function') {
-      const cv = getVariables({ type: 'chat' }) || {};
+    // 优先整键替换，避免 insertOrAssignVariables 的 merge 语义导致 delete / filter 失效
+    if (typeof getVariables === 'function' && typeof replaceVariables === 'function') {
+      const cv = { ...(getVariables({ type: 'chat' }) || {}) };
       delete cv.$ark_feed_times;
       Object.assign(cv, payload);
       replaceVariables(cv, { type: 'chat' });
+    } else if (typeof insertOrAssignVariables === 'function') {
+      insertOrAssignVariables(payload, { type: 'chat' });
     }
   } catch (e) { console.warn('[特勤处终端] 归档写入失败:', e); }
 }
@@ -369,17 +369,14 @@ export function syncAndTrimFeed() {
         meta.lastDrawSwipeId = curSwipeId;
         dirty = true;
       } else {
-        const vanished = Object.keys(meta.drawn).some(k => {
+        // 清理已消失的幽灵记录，但绝不移除 lastMsgSwipes 中的 curSwipeId，防止重复抽取
+        const vanishedKeys = Object.keys(meta.drawn).filter(k => {
           const v = meta.drawn[k];
           return getRecMsgId(v) === latest.msgId && getRecSwipeId(v) === curSwipeId && !rawKeys.has(k) && !archKeys.has(k);
         });
-        if (vanished) {
-          for (const k of Object.keys(meta.drawn)) {
-            const v = meta.drawn[k];
-            if (getRecMsgId(v) === latest.msgId && getRecSwipeId(v) === curSwipeId) delete meta.drawn[k];
-          }
-          rollbackSeries(meta.series, x => x.msgId === latest.msgId && (x.swipeId ?? 0) === curSwipeId);
-          meta.lastMsgSwipes = meta.lastMsgSwipes.filter(id => id !== curSwipeId);
+        if (vanishedKeys.length) {
+          vanishedKeys.forEach(k => delete meta.drawn[k]);
+          rollbackSeries(meta.series, x => x.msgId === latest.msgId && (x.swipeId ?? 0) === curSwipeId && !rawKeys.has(itemKey(x)));
           dirty = true;
         }
       }
