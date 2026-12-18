@@ -49,17 +49,17 @@ export const ANIMATIONS_CSS = `
 }
 @keyframes arkFabWait {
   0%, 100% { opacity: 1; }
-  50%      { opacity: .52; }
+  50%      { opacity: .35; }
 }
 @keyframes arkFabRing {
-  0%   { transform: scale(1); opacity: .85; }
-  100% { transform: scale(1.65); opacity: 0; }
+  0%   { transform: scale(1); opacity: .95; }
+  100% { transform: scale(1.85); opacity: 0; }
 }
 #ark-term-fab .ark-fab-dot.show {
   animation: arkDotPulse 1.35s ease-in-out infinite;
 }
 #ark-term-fab.ark-fab-waiting {
-  animation: arkFabWait 1.05s ease-in-out infinite;
+  animation: arkFabWait 1.05s ease-in-out infinite !important;
 }
 .ark-fab-ring {
   position: absolute; inset: -2px; border-radius: 50% !important;
@@ -67,10 +67,10 @@ export const ANIMATIONS_CSS = `
   opacity: 0; pointer-events: none;
 }
 #ark-term-fab.ark-fab-pulsed .ark-fab-ring {
-  animation: arkFabRing .6s cubic-bezier(.15, .7, .3, 1);
+  animation: arkFabRing .75s cubic-bezier(.15, .7, .3, 1);
 }
 
-/* ==================== 4. 待机打字机步进省略号 ==================== */
+/* ==================== 4. 待机 1A 打字机步进省略号 ==================== */
 @keyframes arkDotsStep {
   0%   { content: ""; }
   25%  { content: "."; }
@@ -83,7 +83,7 @@ export const ANIMATIONS_CSS = `
   animation: arkDotsStep 1.8s steps(1) infinite;
 }
 
-/* ==================== 5. 统一平滑抽屉（大任务 maj / 子阶段 task / 设置字号）+ 悬停微阻尼 ==================== */
+/* ==================== 5. 统一平滑抽屉（大任务 maj / 子阶段 task / 设置字号）+ 1A 悬停微阻尼 ==================== */
 .ark-drawer {
   display: grid; grid-template-rows: 1fr; opacity: 1;
   transition: grid-template-rows .22s ease, opacity .18s ease;
@@ -127,7 +127,7 @@ export const ANIMATIONS_CSS = `
   padding-left: 13px; border-left-color: var(--ark-acc);
 }
 
-/* ==================== 6. 队友 3 格硬像素信号柱 ==================== */
+/* ==================== 6. 队友 3 格硬像素信号柱（无发光） ==================== */
 @keyframes arkBarMidTwitch {
   0%, 90%, 100% { opacity: .9; }
   93%           { opacity: .18; }
@@ -338,7 +338,7 @@ export function triggerFabSyncPulse(fab) {
   fab.classList.remove('ark-fab-waiting', 'ark-fab-pulsed');
   void fab.offsetWidth;
   fab.classList.add('ark-fab-pulsed');
-  setTimeout(() => fab.classList.remove('ark-fab-pulsed'), 650);
+  setTimeout(() => fab.classList.remove('ark-fab-pulsed'), 800);
 }
 
 export function createUtGlitchController(getShellEl) {
