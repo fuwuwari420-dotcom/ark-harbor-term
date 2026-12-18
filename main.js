@@ -1101,6 +1101,11 @@ function mount() {
 
   place(); syncChatBadge(); applyThemeAndFont(); updateAlerts(); ensureWB(false);
   setTimeout(() => { if (isAlive()) syncChatBadge(); }, 500);
+  setTimeout(() => {
+    if (!isAlive() || isStreamingBusy()) return;
+    syncAndTrimFeed();
+    if (state.isOpen) renderAll();
+  }, 500);
   setTimeout(() => { if (isAlive()) syncChatBadge(); }, 1500);
   topWin.addEventListener('resize', handleViewportChange);
   topWin.visualViewport?.addEventListener('resize', handleViewportChange);
@@ -1214,6 +1219,11 @@ if (typeof eventOn === 'function') {
           setFabWaiting(doc.getElementById('ark-term-fab'), false);
           syncChatBadge();
           setTimeout(() => { if (isAlive()) syncChatBadge(); }, 280);
+          setTimeout(() => {
+            if (!isAlive() || isStreamingBusy()) return;
+            syncAndTrimFeed();
+            if (state.isOpen) renderAll();
+          }, 400);
         }
         if (ev === 'MESSAGE_SWIPED' || ev === 'MESSAGE_DELETED') {
           setTimeout(() => {
