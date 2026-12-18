@@ -176,11 +176,8 @@ export const TERMINAL_CSS = `
 .ark-off-strip { font-size:.72em; letter-spacing:1px; color:var(--ark-sys, var(--ark-acc)); border-left:2px solid var(--ark-sys, var(--ark-acc)); padding:3px 8px; margin-bottom:10px; background:var(--ark-anc-bg); }
 
 .ark-case { border:1px solid var(--ark-brd); border-left:3px solid var(--ark-acc); padding:10px; margin-bottom:12px; background:var(--ark-anc-bg); }
-.ark-case details summary::-webkit-details-marker { display:none; }
-.ark-case details > summary { list-style:none; cursor:pointer; }
 .ark-maj-sum { display:flex; justify-content:space-between; align-items:center; color:var(--ark-hi); font-weight:bold; font-size:.98em; }
 .ark-caret { font-size:.68em; color:var(--ark-dim); transition:transform .18s ease; display:inline-block; }
-.ark-case > details:not([open]) > summary .ark-caret { transform:rotate(-90deg); }
 .ark-maj-deco { font-size:.66em; color:var(--ark-sys, var(--ark-acc)); letter-spacing:1.2px; margin:3px 0 8px; opacity:.82; }
 .ark-tas-wrap { padding-left:12px; margin-top:5px; border-left:1px solid var(--ark-brd); }
 .ark-tas-sum { color:var(--ark-txt); font-weight:bold; font-size:.88em; margin-bottom:4px; }
@@ -276,12 +273,8 @@ export const TERMINAL_CSS = `
 .ark-sw-sub { font-size:.82em; color:var(--ark-dim); font-weight:normal; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
 .ark-fold { margin-bottom:14px; }
-.ark-fold summary { list-style:none; cursor:pointer; font-size:.72em; color:var(--ark-acc); letter-spacing:1.3px; margin:2px 0 0; display:flex; align-items:center; justify-content:space-between; border-bottom:1px dashed var(--ark-brd); padding-bottom:4px; user-select:none; }
-.ark-fold[open] summary { margin-bottom:9px; }
-.ark-fold summary::-webkit-details-marker { display:none; }
 .ark-fold-meta { display:inline-flex; align-items:center; gap:6px; color:var(--ark-dim); font-size:.95em; letter-spacing:0; }
 .ark-fold-caret { display:inline-block; transition:transform .18s ease; font-size:.85em; }
-.ark-fold:not([open]) .ark-fold-caret { transform:rotate(-90deg); }
 .ark-fold-body { padding:2px 0 0; }
 
 .ark-diag { border:1px solid var(--ark-brd); border-left:3px solid #ff3b30; background:rgba(255,59,48,.07); padding:8px 10px; margin-bottom:8px; font-size:.82em; }
