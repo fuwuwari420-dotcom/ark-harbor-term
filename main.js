@@ -1232,23 +1232,26 @@ if (typeof eventOn === 'function') {
     }
     saveCfg(cfg);
   });
-  if (typeof tavern_events !== 'undefined') {
-    if (tavern_events.GENERATION_STARTED) {
-      eventOn(tavern_events.GENERATION_STARTED, () => {
+  const stEvents = (typeof tavern_events !== 'undefined' && tavern_events)
+    || topWin.SillyTavern?.getContext?.()?.event_types
+    || null;
+  if (stEvents) {
+    if (stEvents.GENERATION_STARTED) {
+      eventOn(stEvents.GENERATION_STARTED, () => {
         if (!isAlive()) return;
         clearTimeout(fabWaitFallbackTimer);
         setFabWaiting(doc.getElementById('ark-term-fab'), true);
       });
     }
-    if (tavern_events.GENERATION_STOPPED) {
-      eventOn(tavern_events.GENERATION_STOPPED, () => {
+    if (stEvents.GENERATION_STOPPED) {
+      eventOn(stEvents.GENERATION_STOPPED, () => {
         if (!isAlive()) return;
         clearTimeout(fabWaitFallbackTimer);
         setFabWaiting(doc.getElementById('ark-term-fab'), false);
       });
     }
-    if (tavern_events.GENERATION_ENDED) {
-      eventOn(tavern_events.GENERATION_ENDED, () => {
+    if (stEvents.GENERATION_ENDED) {
+      eventOn(stEvents.GENERATION_ENDED, () => {
         if (!isAlive()) return;
         clearTimeout(fabWaitFallbackTimer);
         fabWaitFallbackTimer = setTimeout(() => {
@@ -1257,7 +1260,7 @@ if (typeof eventOn === 'function') {
       });
     }
     ['CHAT_CHANGED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED', 'MESSAGE_EDITED', 'CHARACTER_MESSAGE_RENDERED'].forEach(ev => {
-      if (tavern_events[ev]) eventOn(tavern_events[ev], () => {
+      if (stEvents[ev]) eventOn(stEvents[ev], () => {
         if (!isAlive()) return;
         if (ev === 'CHAT_CHANGED') {
           chatLoadMuteUntil = Date.now() + 1800;
