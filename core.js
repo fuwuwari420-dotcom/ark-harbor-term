@@ -129,6 +129,48 @@ export function getLatestStatData() {
   return { stat: null, msgId: null, fullVars: null };
 }
 
+// 识别本轮最新楼层中“新加入”的资讯 key 集合（用于控制仅本轮新消息带渠道图标）
+export function getLatestNewFeedKeys(latestObj) {
+  const latest = latestObj || getLatestStatData();
+  const out = new Set();
+  if (!latest?.stat || !Array.isArray(latest.stat['资讯'])) return out;
+  const curItems = latest.stat['资讯'].filter(x => x && typeof x === 'object' && x['标题']);
+  if (!curItems.length) return out;
+
+  if (latest.msgId === null || latest.msgId <= 0 || typeof getVariables !== 'function') {
+    curItems.forEach(it => out.add(itemKey(it)));
+    return out;
+  }
+
+  let chatArr = null;
+  try {
+    const st = window.top?.SillyTavern || pWin.SillyTavern || window.SillyTavern;
+    chatArr = st?.getContext?.()?.chat || null;
+  } catch {}
+
+  let prevKeys = null;
+  for (let i = latest.msgId - 1; i >= Math.max(0, latest.msgId - 10); i--) {
+    if (chatArr && chatArr[i]?.is_user) continue;
+    try {
+      const pv = getVariables({ type: 'message', message_id: i });
+      if (pv && pv.stat_data && Array.isArray(pv.stat_data['资讯'])) {
+        prevKeys = new Set(
+          pv.stat_data['资讯']
+            .filter(x => x && typeof x === 'object' && x['标题'])
+            .map(itemKey)
+        );
+        break;
+      }
+    } catch {}
+  }
+
+  curItems.forEach(it => {
+    const k = itemKey(it);
+    if (!prevKeys || !prevKeys.has(k)) out.add(k);
+  });
+  return out;
+}
+
 export function getLatestHeaderInfo() {
   let fallbackName = 'AGENT';
   try {
@@ -228,10 +270,10 @@ function calcStaticDrawCount(msgId, rawLen) {
   const aiAdded = countAiAddedFeed(msgId);
   if (aiAdded >= 4) return 0;
   const r = Math.random();
-  if (aiAdded === 0) return r < 0.30 ? 0 : (r < 0.75 ? 1 : 2); // 0~2 条
-  if (aiAdded === 1) return r < 0.35 ? 0 : (r < 0.85 ? 1 : 2); // 总 1~3 条
-  if (aiAdded === 2) return r < 0.50 ? 0 : (r < 0.90 ? 1 : 2); // 总 2~4 条
-  return r < 0.65 ? 0 : 1;                                     // aiAdded === 3，总 3~4 条
+  if (aiAdded === 0) return r < 0.30 ? 0 : (r < 0.75 ? 1 : 2);
+  if (aiAdded === 1) return r < 0.35 ? 0 : (r < 0.85 ? 1 : 2);
+  if (aiAdded === 2) return r < 0.50 ? 0 : (r < 0.90 ? 1 : 2);
+  return r < 0.65 ? 0 : 1;
 }
 
 export function syncAndTrimFeed() {
@@ -319,7 +361,6 @@ export function syncAndTrimFeed() {
         }
       }
     } else if (latest.msgId !== null && meta.lastDrawMsgId < latest.msgId) {
-      // 推进到新楼层，重置本楼已抽 Swipe 记录
       meta.lastDrawMsgId = latest.msgId;
       meta.lastDrawSwipeId = curSwipeId;
       meta.lastMsgSwipes = [];
