@@ -45,12 +45,14 @@ const state = {
   feedChannel: 'all', feedMode: 'active', marqueeStartAt: 0,
   roster: [], staticFeed: [], isUT: false, wbLoaded: false,
   diagnostics: [], diagAutoJumped: false, pings: {}, netPing: 14, _feedView: [], _bootTimers: [],
-  collapsedTasks: new Set(), justPinnedKey: null, _shouldRollBadge: false,
+  collapsedCases: new Set(), collapsedTasks: new Set(), justPinnedKey: null, _shouldRollBadge: false,
   _scheduleTuck: null, _cancelTuck: null, _syncViewport: null
 };
 
 const utGlitch = createUtGlitchController(() => doc.getElementById('ark-term-shell'));
 let fabWaitFallbackTimer = null;
+let diagToastTimer = null;
+let chatLoadMuteUntil = Date.now() + 1800;
 
 const isOffDuty = stat => /下班|休假/.test(String(stat?.['执勤状态'] || ''));
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
@@ -60,6 +62,21 @@ function isStreamingBusy() {
     const st = topWin.SillyTavern?.getContext?.();
     return Boolean(st?.isStreaming || st?.streamingProcessor || topWin.is_send_press);
   } catch { return false; }
+}
+
+function isOpeningGreeting(msg) {
+  try {
+    const ctx = topWin.SillyTavern?.getContext?.();
+    const chat = ctx?.chat;
+    if (!Array.isArray(chat) || chat.length <= 1) return true;
+    const m0 = chat[0];
+    const clean = s => String(s || '').replace(/\r\n/g, '\n').trim();
+    const cMsg = clean(msg);
+    if (!m0 || !cMsg) return false;
+    const candidates = [m0.mes, ...(Array.isArray(m0.swipes) ? m0.swipes : [])].map(clean).filter(Boolean);
+    return candidates.some(src => src === cMsg || src.includes(cMsg));
+  } catch {}
+  return false;
 }
 
 function getMarqueeDelay() {
@@ -452,18 +469,20 @@ function renderMissions(stat) {
     return `<div class="ark-home-wrap">${hdr}${renderStandbyBlock()}</div>`;
   }
   return hdr + cases.map((c, idx) => {
+    const ck = `${c.maj}::${idx}`;
+    const caseCollapsed = state.collapsedCases.has(ck);
     const tHtml = (c.task_list || []).filter(t => t?.task).map((t, j) => {
       const tk = `${c.maj}::${t.task}::${j}`;
       const collapsed = state.collapsedTasks.has(tk);
       const iHtml = (t.items || []).filter(it => it?.['行动内容']).map(it =>
         `<div class="ark-act-row"><div class="ark-act-txt">${esc(it['行动内容'])}</div>${it['目标地点'] ? `<div class="ark-act-loc">${esc(it['目标地点'])}</div>` : ''}</div>`
       ).join('');
-      return `<div style="margin-bottom:7px;"><button type="button" class="ark-tas-head" data-taskey="${esc(tk)}"><span>${esc(t.task)}</span><span class="ark-tas-pm" style="font-size:.82em;color:var(--ark-dim);">${collapsed ? '＋' : '－'}</span></button><div class="ark-tas-drawer${collapsed ? ' collapsed' : ''}"><div class="ark-tas-drawer-inner">${iHtml}</div></div></div>`;
+      return `<div style="margin-bottom:7px;"><button type="button" class="ark-tas-head" data-taskey="${esc(tk)}">${esc(t.task)}</button><div class="ark-drawer${collapsed ? ' collapsed' : ''}"><div class="ark-drawer-inner">${iHtml}</div></div></div>`;
     }).join('');
     const evs = (c['物证与线索'] || []).filter(e => e?.['物证名']);
     const evHtml = `<div style="margin-top:9px;padding-top:8px;border-top:1px dashed var(--ark-brd);"><div style="font-size:.72em;color:var(--ark-acc);letter-spacing:1px;margin-bottom:4px;">EVIDENCE &amp; CLUES // 物证与线索 (${evs.length})</div>` +
       (evs.length ? evs.map(ev => `<div class="ark-ev-row"><div><div style="color:var(--ark-hi);font-weight:bold;">${esc(ev['物证名'])}</div><div style="font-size:.82em;color:var(--ark-dim);margin-top:2px;">发现地点：${esc(ev['发现地点'] || '未知')}</div></div><span class="ark-tag" style="flex-shrink:0;">${esc(ev['状态'] || '已收录')}</span></div>`).join('') : '<div style="font-size:.78em;color:var(--ark-dim);">暂未提取物证或线索。</div>') + '</div>';
-    return `<div class="ark-case"><details open><summary class="ark-maj-sum"><span>${esc(c.maj)}</span><span class="ark-caret">▼</span></summary><div class="ark-maj-deco">DIRECTIVE_${String(idx + 1).padStart(2, '0')} // SQUAD_07 · TRACKING</div><div class="ark-tas-wrap">${tHtml}</div>${evHtml}</details></div>`;
+    return `<div class="ark-case${caseCollapsed ? ' is-collapsed' : ''}"><button type="button" class="ark-maj-head" data-casekey="${esc(ck)}"><span>${esc(c.maj)}</span><span class="ark-caret">▼</span></button><div class="ark-drawer${caseCollapsed ? ' collapsed' : ''}"><div class="ark-drawer-inner"><div class="ark-maj-deco">DIRECTIVE_${String(idx + 1).padStart(2, '0')} // SQUAD_07 · TRACKING</div><div class="ark-tas-wrap">${tHtml}</div>${evHtml}</div></div></div>`;
   }).join('');
 }
 
@@ -586,13 +605,17 @@ function renderSettings(cfg) {
     <div style="margin-bottom:14px;" class="ark-seg"><button id="arkM5" class="${cfg.navMode !== 4 ? 'active' : ''}">底部 5 栏</button><button id="arkM4" class="${cfg.navMode === 4 ? 'active' : ''}">底部 4 栏 + 呼吸灯</button></div>
     <div class="ark-sec"><span>IDENTITY // 干员警号（仅当前对话）</span></div>
     <div style="display:flex;gap:6px;margin-bottom:14px;"><input type="text" class="ark-in" id="arkBadgeIn" value="${esc(cfg.badgeId)}" /><button class="ark-btn" id="arkRandBadge" style="flex-shrink:0;">随机</button></div>
-    <details class="ark-fold" id="arkFontFold"${state.fontFoldOpen ? ' open' : ''}>
-      <summary><span>TYPOGRAPHY // 独立字号调节</span><span class="ark-fold-meta"><span id="arkFontPreview">${fontPreview}</span><span class="ark-fold-caret">▼</span></span></summary>
-      <div class="ark-fold-body">
-        <div style="margin-bottom:10px;font-size:.84em;"><div style="display:flex;justify-content:space-between;color:var(--ark-dim);"><span>终端字号</span><span id="arkTfv" style="color:var(--ark-acc);">${cfg.termFontSize}px</span></div><input type="range" class="ark-range" id="arkTfs" style="--pct:${pctT}%;" min="12" max="18" step="1" value="${cfg.termFontSize}" /></div>
-        <div style="margin-bottom:6px;font-size:.84em;"><div style="display:flex;justify-content:space-between;color:var(--ark-dim);"><span>状态栏字号</span><span id="arkBfv" style="color:var(--ark-acc);">${Number(cfg.barFontSize).toFixed(2)}em</span></div><input type="range" class="ark-range" id="arkBfs" style="--pct:${pctB}%;" min="0.85" max="1.65" step="0.05" value="${cfg.barFontSize}" /></div>
+    <div class="ark-fold${state.fontFoldOpen ? ' is-open' : ''}" id="arkFontFold">
+      <button type="button" class="ark-fold-head" id="arkFontHead"><span>TYPOGRAPHY // 独立字号调节</span><span class="ark-fold-meta"><span id="arkFontPreview">${fontPreview}</span><span class="ark-fold-caret">▼</span></span></button>
+      <div class="ark-drawer${state.fontFoldOpen ? '' : ' collapsed'}" id="arkFontDrawer">
+        <div class="ark-drawer-inner">
+          <div class="ark-fold-body">
+            <div style="margin-bottom:10px;font-size:.84em;"><div style="display:flex;justify-content:space-between;color:var(--ark-dim);"><span>终端字号</span><span id="arkTfv" style="color:var(--ark-acc);">${cfg.termFontSize}px</span></div><input type="range" class="ark-range" id="arkTfs" style="--pct:${pctT}%;" min="12" max="18" step="1" value="${cfg.termFontSize}" /></div>
+            <div style="margin-bottom:6px;font-size:.84em;"><div style="display:flex;justify-content:space-between;color:var(--ark-dim);"><span>状态栏字号</span><span id="arkBfv" style="color:var(--ark-acc);">${Number(cfg.barFontSize).toFixed(2)}em</span></div><input type="range" class="ark-range" id="arkBfs" style="--pct:${pctB}%;" min="0.85" max="1.65" step="0.05" value="${cfg.barFontSize}" /></div>
+          </div>
+        </div>
       </div>
-    </details>
+    </div>
     <div class="ark-sec"><span>THEME // 配色方案 (${THEMES.length})</span><label class="ark-switch-lbl"><input type="checkbox" class="ark-switch" id="arkSyncChk" ${cfg.syncTheme ? 'checked' : ''} /><span class="ark-switch-ui"></span><span>同步状态栏</span></label></div>
     <div style="margin-bottom:12px;">${renderThemeGroups(cfg.termThemeIdx, 'data-tidx')}</div>
     ${cfg.syncTheme ? '' : `<div class="ark-sec"><span>STATUS BAR // 状态栏独立配色</span></div><div>${renderThemeGroups(cfg.barThemeIdx, 'data-bidx')}</div>`}
@@ -641,13 +664,19 @@ function renderAll() {
   }
 
   let inner = '';
+  const hasCases = (stat?.['任务清单'] || []).some(c => c && typeof c === 'object' && c.maj);
+  const isFullWrap = state.tab === 'home' || (state.tab === 'missions' && !hasCases);
   if (state.tab === 'home') inner = renderHome(stat, hdr, cfg);
   else if (state.tab === 'missions') inner = renderMissions(stat);
   else if (state.tab === 'squad') inner = renderSquad(stat, hdr);
   else inner = renderSettings(cfg);
 
-  const fadeCls = isTabChange ? 'ark-tab-fade' : '';
-  body.innerHTML = `<div class="${fadeCls}" style="min-height:100%;display:flex;flex-direction:column;">${inner}</div>`;
+  if (isFullWrap) {
+    body.innerHTML = inner;
+    if (isTabChange) body.firstElementChild?.classList.add('ark-tab-fade');
+  } else {
+    body.innerHTML = isTabChange ? `<div class="ark-tab-fade">${inner}</div>` : inner;
+  }
 
   if (state.tab === 'home' && state._shouldRollBadge) {
     state._shouldRollBadge = false;
@@ -659,17 +688,27 @@ function renderAll() {
   else if (prevTab === state.tab) body.scrollTop = prevScroll;
   else body.scrollTop = 0;
 
-  // 任务阶段平滑抽屉收折
+  body.querySelectorAll('.ark-maj-head').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const ck = btn.dataset.casekey;
+      const card = btn.closest('.ark-case');
+      const drawer = btn.nextElementSibling;
+      const nowCollapsed = !state.collapsedCases.has(ck);
+      if (nowCollapsed) state.collapsedCases.add(ck);
+      else state.collapsedCases.delete(ck);
+      card?.classList.toggle('is-collapsed', nowCollapsed);
+      drawer?.classList.toggle('collapsed', nowCollapsed);
+    });
+  });
+
   body.querySelectorAll('.ark-tas-head').forEach(btn => {
     btn.addEventListener('click', () => {
       const tk = btn.dataset.taskey;
       const drawer = btn.nextElementSibling;
-      const pm = btn.querySelector('.ark-tas-pm');
       const nowCollapsed = !state.collapsedTasks.has(tk);
       if (nowCollapsed) state.collapsedTasks.add(tk);
       else state.collapsedTasks.delete(tk);
       drawer?.classList.toggle('collapsed', nowCollapsed);
-      if (pm) pm.textContent = nowCollapsed ? '＋' : '－';
     });
   });
 
@@ -701,9 +740,13 @@ function renderAll() {
     state._shouldRollBadge = true;
     commitCfg(cfg);
   });
-  doc.getElementById('arkFontFold')?.addEventListener('toggle', e => {
-    state.fontFoldOpen = !!e.target.open;
+
+  doc.getElementById('arkFontHead')?.addEventListener('click', () => {
+    state.fontFoldOpen = !state.fontFoldOpen;
+    doc.getElementById('arkFontFold')?.classList.toggle('is-open', state.fontFoldOpen);
+    doc.getElementById('arkFontDrawer')?.classList.toggle('collapsed', !state.fontFoldOpen);
   });
+
   doc.getElementById('arkTfs')?.addEventListener('input', e => {
     cfg.termFontSize = parseInt(e.target.value, 10);
     e.target.style.setProperty('--pct', Math.round(((cfg.termFontSize - 12) / 6) * 100) + '%');
@@ -1036,7 +1079,6 @@ function mount() {
     doc.querySelectorAll('.ark-live-ping').forEach(el => { el.textContent = `PING: ${state.netPing}ms`; });
   }, 3500);
 
-  // UT 模式随机字词微故障定时器（与原版 4.5s 透明度闪烁共存）
   const utInterval = setInterval(() => {
     if (!isAlive() || !state.isOpen || !state.isUT) return;
     utGlitch.trigger();
@@ -1045,6 +1087,7 @@ function mount() {
   const cleanup = () => {
     cancelTuck();
     clearTimeout(fabWaitFallbackTimer);
+    clearTimeout(diagToastTimer);
     clearInterval(pingTimer);
     clearInterval(utInterval);
     utGlitch.revert();
@@ -1071,20 +1114,42 @@ else mount();
 if (typeof eventOn === 'function') {
   eventOn('mag_command_parsed', (v, c, msg) => {
     if (!isAlive()) return;
+    if (isOpeningGreeting(msg)) {
+      state.diagnostics = [];
+      state.diagAutoJumped = false;
+      updateAlerts();
+      if (state.isOpen) renderAll();
+      return;
+    }
     state.diagnostics = auditMessage(msg);
     state.diagAutoJumped = false;
     updateAlerts();
-    const errs = state.diagnostics.filter(d => d.level === 'error').length;
-    const warns = state.diagnostics.filter(d => d.level === 'warn').length;
-    if (errs) popToast('error', `❌ 发现 ${errs} 处结构错误，点开悬浮球直接查看建议`);
-    else if (warns) popToast('warning', `⚠️ 发现 ${warns} 处不规范，点开悬浮球查看详情`);
+
+    if (state.diagnostics.length > 0) {
+      clearTimeout(fabWaitFallbackTimer);
+      setFabWaiting(doc.getElementById('ark-term-fab'), false);
+    }
+
+    if (Date.now() > chatLoadMuteUntil) {
+      clearTimeout(diagToastTimer);
+      diagToastTimer = setTimeout(() => {
+        if (!isAlive() || !state.diagnostics.length) return;
+        const errs = state.diagnostics.filter(d => d.level === 'error').length;
+        const warns = state.diagnostics.filter(d => d.level === 'warn').length;
+        if (errs) popToast('error', `❌ 发现 ${errs} 处结构错误，点开悬浮球直接查看建议`);
+        else if (warns) popToast('warning', `⚠️ 发现 ${warns} 处不规范，点开悬浮球查看详情`);
+      }, 280);
+    }
     if (state.isOpen) renderAll();
   });
   eventOn('mag_variable_update_ended', () => {
     if (!isAlive()) return;
     clearTimeout(fabWaitFallbackTimer);
+    setFabWaiting(doc.getElementById('ark-term-fab'), false);
     syncAndTrimFeed();
-    triggerFabSyncPulse(doc.getElementById('ark-term-fab'));
+    if (state.diagnostics.length === 0 && Date.now() > chatLoadMuteUntil) {
+      triggerFabSyncPulse(doc.getElementById('ark-term-fab'));
+    }
     setTimeout(() => { if (isAlive()) syncStatusBars(); }, 80);
     if (state.isOpen) renderAll();
   });
@@ -1138,9 +1203,12 @@ if (typeof eventOn === 'function') {
       if (tavern_events[ev]) eventOn(tavern_events[ev], () => {
         if (!isAlive()) return;
         if (ev === 'CHAT_CHANGED') {
+          chatLoadMuteUntil = Date.now() + 1800;
+          clearTimeout(diagToastTimer);
           state.diagnostics = [];
           state.diagAutoJumped = false;
           state.wbLoaded = false;
+          state.collapsedCases.clear();
           state.collapsedTasks.clear();
           clearTimeout(fabWaitFallbackTimer);
           setFabWaiting(doc.getElementById('ark-term-fab'), false);
