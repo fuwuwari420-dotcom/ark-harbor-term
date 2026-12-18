@@ -610,7 +610,7 @@ export function auditMessage(msg) {
   try { patch = JSON.parse(pm[1]); if (!Array.isArray(patch)) throw 0; }
   catch {
     add('error', 'JSONPatch 解析失败', '<JSONPatch>', '语法错误（多尾逗号、漏引号或括号未闭合），本轮变量未更新。',
-      '建议重 Roll，或编辑末尾 <JSONPatch> 修好语法后点“重新处理变量”。', '上一轮 <JSONPatch> JSON 语法有误，请按标准 JSON 数组重新输出。');
+      '建议重 Roll，或编辑末尾 <JSONPatch> 修好语法后在扩展→MVU变量框架→点“重新处理变量”。', '上一轮 <JSONPatch> JSON 语法有误，请按标准 JSON 数组重新输出。');
     return out;
   }
 
@@ -646,11 +646,17 @@ export function auditMessage(msg) {
       add('error', '新增行动缺字段', path, '缺少 目标地点 或 行动内容。', '补全字段，否则折叠任务栏不显示。', '新增行动必须含 目标地点 与 行动内容。');
     }
     if (op === 'add' && (path === '/资讯/-' || path === '/资讯')) {
-      if (!v || typeof v['渠道'] !== 'string' || typeof v['标题'] !== 'string' || typeof v['内容'] !== 'string') {
-        add('error', '新增资讯缺字段', path, '缺少 渠道、标题 或 内容。', '补全三字段，否则终端将忽略该条。', '新增 /资讯/- 必须含 渠道、标题、内容 三字段。');
-      } else if (!CHANNELS.includes(normalizeChannel(v['渠道']))) {
-        add('warn', '资讯渠道不在白名单', path, `未知渠道 "${v['渠道']}"。`, `合法渠道：${CHANNELS.join(' / ')}。`, `/资讯 渠道仅限：${CHANNELS.join('、')}。`);
-      }
+      const isArrInit = path === '/资讯' && Array.isArray(v);
+      const items = isArrInit ? v : [v];
+      items.forEach((it, idx) => {
+        if (isArrInit && it === META_MARK) return;
+        const itemPath = isArrInit ? `${path}/${idx}` : path;
+        if (!it || typeof it !== 'object' || Array.isArray(it) || typeof it['渠道'] !== 'string' || typeof it['标题'] !== 'string' || typeof it['内容'] !== 'string') {
+          add('error', '新增资讯缺字段', itemPath, '缺少 渠道、标题 或 内容。', '补全三字段，否则终端将忽略该条。', '新增 /资讯/- 必须含 渠道、标题、内容 三字段。');
+        } else if (!CHANNELS.includes(normalizeChannel(it['渠道']))) {
+          add('warn', '资讯渠道不在白名单', itemPath, `未知渠道 "${it['渠道']}"。`, `合法渠道：${CHANNELS.join(' / ')}。`, `/资讯 渠道仅限：${CHANNELS.join('、')}。`);
+        }
+      });
     }
     if (op === 'replace' && path === '/资讯') {
       add('warn', 'AI 覆盖了整个资讯数组', path, '禁止用 replace 覆盖 /资讯，这会冲掉现有及已锁定的资讯。', '若旧资讯被清空建议重 Roll，并提醒 AI 仅增量 add 至 /资讯/-。', '严禁使用 replace 覆盖整个 /资讯 数组，仅允许增量 add 至 /资讯/-。');
