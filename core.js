@@ -1,3 +1,4 @@
+
 import { pWin } from './themes.js';
 
 export const META_MARK = '$__META_EXTENSIBLE__$';
@@ -132,7 +133,7 @@ export function getLatestStatData() {
   try {
     if (typeof getLastMessageId === 'function' && typeof getVariables === 'function') {
       const lastId = getLastMessageId();
-      for (let i = lastId; i >= Math.max(0, lastId - 3); i--) {
+      for (let i = lastId; i >= Math.max(0, lastId - 10); i--) {
         const v = getVariables({ type: 'message', message_id: i });
         if (v && v.stat_data) return { stat: v.stat_data, msgId: i, fullVars: v };
       }
@@ -335,6 +336,7 @@ export function syncAndTrimFeed() {
         if (getRecMsgId(meta.drawn[k]) > latest.msgId) delete meta.drawn[k];
       }
       rollbackSeries(meta.series, x => x.msgId > latest.msgId);
+      meta.archive = meta.archive.filter(x => typeof x.archivedAt !== 'number' || x.archivedAt <= latest.msgId);
       meta.lastDrawMsgId = latest.msgId;
       meta.lastDrawSwipeId = curSwipeId;
       meta.lastMsgSwipes = [curSwipeId];
@@ -346,6 +348,9 @@ export function syncAndTrimFeed() {
           if (getRecMsgId(v) === latest.msgId && getRecSwipeId(v) !== curSwipeId) delete meta.drawn[k];
         }
         rollbackSeries(meta.series, x => x.msgId === latest.msgId && (x.swipeId ?? 0) !== curSwipeId);
+        meta.archive = meta.archive.filter(x =>
+          !(typeof x.archivedAt === 'number' && x.archivedAt === latest.msgId && (x.archivedSwipe ?? 0) !== curSwipeId)
+        );
         rawFeed.forEach(it => {
           const k = itemKey(it);
           const sItem = staticByKey.get(k);
@@ -446,7 +451,13 @@ export function syncAndTrimFeed() {
         const dropIdx = kept.findIndex(it => !pinSet.has(itemKey(it)));
         if (dropIdx === -1) break;
         const removed = kept.splice(dropIdx, 1)[0];
-        moved.push({ 渠道: normalizeChannel(removed['渠道']), 标题: removed['标题'], 内容: removed['内容'] });
+        moved.push({
+          渠道: normalizeChannel(removed['渠道']),
+          标题: removed['标题'],
+          内容: removed['内容'],
+          archivedAt: latest.msgId,
+          archivedSwipe: curSwipeId
+        });
       }
       if (moved.length) {
         const exist = new Set(meta.archive.map(itemKey));
