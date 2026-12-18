@@ -194,8 +194,8 @@ export const TERMINAL_CSS = `
 
 .ark-red-ticker { display:flex; align-items:center; overflow:hidden; border:1px solid color-mix(in srgb, #e53935 52%, var(--ark-brd)); background:color-mix(in srgb, #e53935 10%, transparent); margin-bottom:10px; height:24px; font-size:.72em; }
 .ark-red-tag { background:#c62828; color:#fff; font-weight:bold; padding:0 7px; height:100%; display:flex; align-items:center; flex-shrink:0; letter-spacing:.8px; }
-.ark-red-vp { flex:1; overflow:hidden; white-space:nowrap; }
-.ark-red-track { display:inline-block; padding-left:10px; color:color-mix(in srgb, #e53935 55%, var(--ark-hi) 45%); }
+.ark-red-vp { flex:1; overflow:hidden; white-space:nowrap; padding-left:10px; }
+.ark-red-track { display:inline-block; color:color-mix(in srgb, #e53935 55%, var(--ark-hi) 45%); }
 
 .ark-chips { display:flex; gap:5px; flex-wrap:wrap; margin-bottom:10px; }
 .ark-chip { all:unset; box-sizing:border-box; border:1px solid var(--ark-brd) !important; color:var(--ark-txt) !important; font-family:inherit; font-size:.73em; padding:3px 7px; cursor:pointer; background:transparent !important; }
