@@ -209,30 +209,30 @@ export const TERMINAL_CSS = `
 .ark-feed.pinned { border-color:var(--ark-anc-bd); border-left:3px solid var(--ark-sys, var(--ark-acc)); background:var(--ark-anc-bg); }
 .ark-feed-head { display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:5px; font-size:.74em; }
 
-.ch-tag { display:inline-flex; align-items:center; font-size:.92em; padding:2px 6px; font-weight:bold; border:1px solid; background:var(--ark-bg); }
-#ark-term-shell[data-tone="vivid"] .ch-intranet { color:#00e5ff; border-color:rgba(0,229,255,.55); }
-#ark-term-shell[data-tone="vivid"] .ch-official { color:#ffb800; border-color:rgba(255,184,0,.55); }
-#ark-term-shell[data-tone="vivid"] .ch-radio    { color:#c084fc; border-color:rgba(192,132,252,.55); }
-#ark-term-shell[data-tone="vivid"] .ch-jobs     { color:#00ff9d; border-color:rgba(0,255,157,.55); }
-#ark-term-shell[data-tone="vivid"] .ch-forum    { color:#ff8a3d; border-color:rgba(255,138,61,.55); }
-#ark-term-shell[data-tone="vivid"] .ch-ent      { color:#ff47a3; border-color:rgba(255,71,163,.55); }
-#ark-term-shell[data-tone="vivid"] .ch-darknet  { color:#ff3b5c; border-color:rgba(255,59,92,.6); }
+.ch-tag { display:inline-flex; align-items:center; font-size:.92em; padding:1px 6px; font-weight:bold; border:1px solid; }
+#ark-term-shell[data-tone="vivid"] .ch-intranet { color:#00e5ff; border-color:rgba(0,229,255,.55); background:rgba(0,229,255,.1); }
+#ark-term-shell[data-tone="vivid"] .ch-official { color:#ffb800; border-color:rgba(255,184,0,.55); background:rgba(255,184,0,.1); }
+#ark-term-shell[data-tone="vivid"] .ch-radio    { color:#c084fc; border-color:rgba(192,132,252,.55); background:rgba(192,132,252,.1); }
+#ark-term-shell[data-tone="vivid"] .ch-jobs     { color:#00ff9d; border-color:rgba(0,255,157,.55); background:rgba(0,255,157,.1); }
+#ark-term-shell[data-tone="vivid"] .ch-forum    { color:#ff8a3d; border-color:rgba(255,138,61,.55); background:rgba(255,138,61,.1); }
+#ark-term-shell[data-tone="vivid"] .ch-ent      { color:#ff47a3; border-color:rgba(255,71,163,.55); background:rgba(255,71,163,.1); }
+#ark-term-shell[data-tone="vivid"] .ch-darknet  { color:#ff3b5c; border-color:rgba(255,59,92,.6); background:rgba(255,59,92,.12); }
 
-#ark-term-shell[data-tone="muted"] .ch-intranet { color:#7fa9bd; border-color:rgba(127,169,189,.42); }
-#ark-term-shell[data-tone="muted"] .ch-official { color:#c7a467; border-color:rgba(199,164,103,.42); }
-#ark-term-shell[data-tone="muted"] .ch-radio    { color:#a592be; border-color:rgba(165,146,190,.42); }
-#ark-term-shell[data-tone="muted"] .ch-jobs     { color:#7ea892; border-color:rgba(126,168,146,.42); }
-#ark-term-shell[data-tone="muted"] .ch-forum    { color:#c48a6a; border-color:rgba(196,138,106,.42); }
-#ark-term-shell[data-tone="muted"] .ch-ent      { color:#c2889f; border-color:rgba(194,136,159,.42); }
-#ark-term-shell[data-tone="muted"] .ch-darknet  { color:#c46a6a; border-color:rgba(196,106,106,.48); }
+#ark-term-shell[data-tone="muted"] .ch-intranet { color:#7fa9bd; border-color:rgba(127,169,189,.42); background:rgba(127,169,189,.08); }
+#ark-term-shell[data-tone="muted"] .ch-official { color:#c7a467; border-color:rgba(199,164,103,.42); background:rgba(199,164,103,.08); }
+#ark-term-shell[data-tone="muted"] .ch-radio    { color:#a592be; border-color:rgba(165,146,190,.42); background:rgba(165,146,190,.08); }
+#ark-term-shell[data-tone="muted"] .ch-jobs     { color:#7ea892; border-color:rgba(126,168,146,.42); background:rgba(126,168,146,.08); }
+#ark-term-shell[data-tone="muted"] .ch-forum    { color:#c48a6a; border-color:rgba(196,138,106,.42); background:rgba(196,138,106,.08); }
+#ark-term-shell[data-tone="muted"] .ch-ent      { color:#c2889f; border-color:rgba(194,136,159,.42); background:rgba(194,136,159,.08); }
+#ark-term-shell[data-tone="muted"] .ch-darknet  { color:#c46a6a; border-color:rgba(196,106,106,.48); background:rgba(196,106,106,.1); }
 
-#ark-term-shell[data-tone="light"] .ch-intranet { color:#1d5f8a; border-color:rgba(29,95,138,.45); }
-#ark-term-shell[data-tone="light"] .ch-official { color:#8f5e0c; border-color:rgba(143,94,12,.45); }
-#ark-term-shell[data-tone="light"] .ch-radio    { color:#5e3f91; border-color:rgba(94,63,145,.45); }
-#ark-term-shell[data-tone="light"] .ch-jobs     { color:#1f6f54; border-color:rgba(31,111,84,.45); }
-#ark-term-shell[data-tone="light"] .ch-forum    { color:#9c4a1d; border-color:rgba(156,74,29,.45); }
-#ark-term-shell[data-tone="light"] .ch-ent      { color:#993264; border-color:rgba(153,50,100,.45); }
-#ark-term-shell[data-tone="light"] .ch-darknet  { color:#a32424; border-color:rgba(163,36,36,.5); }
+#ark-term-shell[data-tone="light"] .ch-intranet { color:#1d5f8a; border-color:rgba(29,95,138,.45); background:rgba(29,95,138,.08); }
+#ark-term-shell[data-tone="light"] .ch-official { color:#8f5e0c; border-color:rgba(143,94,12,.45); background:rgba(143,94,12,.08); }
+#ark-term-shell[data-tone="light"] .ch-radio    { color:#5e3f91; border-color:rgba(94,63,145,.45); background:rgba(94,63,145,.08); }
+#ark-term-shell[data-tone="light"] .ch-jobs     { color:#1f6f54; border-color:rgba(31,111,84,.45); background:rgba(31,111,84,.08); }
+#ark-term-shell[data-tone="light"] .ch-forum    { color:#9c4a1d; border-color:rgba(156,74,29,.45); background:rgba(156,74,29,.08); }
+#ark-term-shell[data-tone="light"] .ch-ent      { color:#993264; border-color:rgba(153,50,100,.45); background:rgba(153,50,100,.08); }
+#ark-term-shell[data-tone="light"] .ch-darknet  { color:#a32424; border-color:rgba(163,36,36,.5); background:rgba(163,36,36,.09); }
 
 .ark-lock-btn { all:unset; box-sizing:border-box; display:inline-flex; align-items:center; gap:4px; font-family:inherit !important; border:1px solid var(--ark-brd) !important; color:var(--ark-dim) !important; padding:2px 6px; font-size:.88em; cursor:pointer; background:transparent !important; }
 .ark-lock-btn.on { border-color:var(--ark-sys, var(--ark-acc)) !important; color:var(--ark-sys, var(--ark-acc)) !important; background:var(--ark-anc-bg) !important; }
