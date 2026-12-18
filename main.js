@@ -52,6 +52,9 @@ const state = {
 
 const utGlitch = createUtGlitchController(() => doc.getElementById('ark-term-shell'));
 let fabWaitFallbackTimer = null;
+let fabWaitWatchTimer = null;
+let fabWaitStartedAt = 0;
+let fabIdleHits = 0;
 let diagToastTimer = null;
 let pingReqTimer = null;
 let chatLoadMuteUntil = Date.now() + 1800;
@@ -64,6 +67,47 @@ function isStreamingBusy() {
     const st = topWin.SillyTavern?.getContext?.();
     return Boolean(st?.isStreaming || st?.streamingProcessor || topWin.is_send_press);
   } catch { return false; }
+}
+
+function isStopBtnVisible() {
+  try {
+    const stopBtn = doc.getElementById('mes_stop');
+    if (!stopBtn) return false;
+    const cs = topWin.getComputedStyle(stopBtn);
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && stopBtn.getClientRects().length > 0;
+  } catch { return false; }
+}
+
+function isGeneratingNow() {
+  return isStreamingBusy() || isStopBtnVisible();
+}
+
+function stopFabWaiting() {
+  clearTimeout(fabWaitFallbackTimer);
+  clearInterval(fabWaitWatchTimer);
+  fabWaitFallbackTimer = null;
+  fabWaitWatchTimer = null;
+  fabIdleHits = 0;
+  setFabWaiting(doc.getElementById('ark-term-fab'), false);
+}
+
+function startFabWaiting() {
+  clearTimeout(fabWaitFallbackTimer);
+  clearInterval(fabWaitWatchTimer);
+  fabWaitFallbackTimer = null;
+  fabWaitStartedAt = Date.now();
+  fabIdleHits = 0;
+  setFabWaiting(doc.getElementById('ark-term-fab'), true);
+  fabWaitWatchTimer = setInterval(() => {
+    if (!isAlive()) { clearInterval(fabWaitWatchTimer); fabWaitWatchTimer = null; return; }
+    if (Date.now() - fabWaitStartedAt < 1500) return;
+    if (isGeneratingNow()) {
+      fabIdleHits = 0;
+      return;
+    }
+    fabIdleHits += 1;
+    if (fabIdleHits >= 2) stopFabWaiting();
+  }, 800);
 }
 
 function isOpeningGreeting(msg) {
@@ -1116,6 +1160,17 @@ function mount() {
     openTerminal();
   });
 
+  const onStopAction = e => {
+    if (!isAlive()) return;
+    if (e.type === 'keydown' && e.key !== 'Escape') return;
+    if (e.type === 'click' && !e.target?.closest?.('#mes_stop')) return;
+    setTimeout(() => {
+      if (isAlive() && !isGeneratingNow()) stopFabWaiting();
+    }, 250);
+  };
+  doc.addEventListener('click', onStopAction, true);
+  doc.addEventListener('keydown', onStopAction, true);
+
   const pingTimer = setInterval(() => {
     if (!isAlive() || state.isUT) return;
     state.netPing = Math.max(4, state.netPing + Math.floor(Math.random() * 9) - 4);
@@ -1133,11 +1188,14 @@ function mount() {
   const cleanup = () => {
     cancelTuck();
     clearTimeout(fabWaitFallbackTimer);
+    clearInterval(fabWaitWatchTimer);
     clearTimeout(diagToastTimer);
     clearTimeout(pingReqTimer);
     clearInterval(pingTimer);
     clearInterval(utInterval);
     utGlitch.revert();
+    doc.removeEventListener('click', onStopAction, true);
+    doc.removeEventListener('keydown', onStopAction, true);
     topWin.removeEventListener('resize', handleViewportChange);
     topWin.visualViewport?.removeEventListener('resize', handleViewportChange);
     topWin.visualViewport?.removeEventListener('scroll', syncViewport);
@@ -1183,8 +1241,7 @@ if (typeof eventOn === 'function') {
     updateAlerts();
 
     if (state.diagnostics.length > 0) {
-      clearTimeout(fabWaitFallbackTimer);
-      setFabWaiting(doc.getElementById('ark-term-fab'), false);
+      stopFabWaiting();
     }
 
     if (Date.now() > chatLoadMuteUntil) {
@@ -1201,8 +1258,7 @@ if (typeof eventOn === 'function') {
   });
   eventOn('mag_variable_update_ended', () => {
     if (!isAlive()) return;
-    clearTimeout(fabWaitFallbackTimer);
-    setFabWaiting(doc.getElementById('ark-term-fab'), false);
+    stopFabWaiting();
     syncAndTrimFeed();
     if (state.diagnostics.length === 0 && Date.now() > chatLoadMuteUntil) {
       triggerFabSyncPulse(doc.getElementById('ark-term-fab'));
@@ -1239,15 +1295,13 @@ if (typeof eventOn === 'function') {
     if (stEvents.GENERATION_STARTED) {
       eventOn(stEvents.GENERATION_STARTED, () => {
         if (!isAlive()) return;
-        clearTimeout(fabWaitFallbackTimer);
-        setFabWaiting(doc.getElementById('ark-term-fab'), true);
+        startFabWaiting();
       });
     }
     if (stEvents.GENERATION_STOPPED) {
       eventOn(stEvents.GENERATION_STOPPED, () => {
         if (!isAlive()) return;
-        clearTimeout(fabWaitFallbackTimer);
-        setFabWaiting(doc.getElementById('ark-term-fab'), false);
+        stopFabWaiting();
       });
     }
     if (stEvents.GENERATION_ENDED) {
@@ -1255,7 +1309,7 @@ if (typeof eventOn === 'function') {
         if (!isAlive()) return;
         clearTimeout(fabWaitFallbackTimer);
         fabWaitFallbackTimer = setTimeout(() => {
-          if (isAlive()) setFabWaiting(doc.getElementById('ark-term-fab'), false);
+          if (isAlive()) stopFabWaiting();
         }, 2500);
       });
     }
@@ -1270,8 +1324,7 @@ if (typeof eventOn === 'function') {
           state.wbLoaded = false;
           state.collapsedCases.clear();
           state.collapsedTasks.clear();
-          clearTimeout(fabWaitFallbackTimer);
-          setFabWaiting(doc.getElementById('ark-term-fab'), false);
+          stopFabWaiting();
           syncChatBadge();
           setTimeout(() => { if (isAlive()) syncChatBadge(); }, 280);
           setTimeout(() => {
