@@ -497,6 +497,22 @@ export function toggleFeedPin(item) {
 const getOrder = e => (typeof e?.position?.order === 'number' ? e.position.order : (e?.order ?? e?.insertion_order ?? -1));
 const isEnabled = e => (e?.enabled !== undefined ? !!e.enabled : !e?.disable);
 
+function cleanWbField(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s === '无' || s.startsWith('（') || s.startsWith('(')) return '';
+  return s;
+}
+
+function pickWbField(content, key) {
+  const re = new RegExp(`^[ \\t]*${key}[ \\t]*[:：][ \\t]*([^\\r\\n]+)`, 'gm');
+  let m;
+  while ((m = re.exec(content)) !== null) {
+    const val = cleanWbField(m[1]);
+    if (val) return val;
+  }
+  return '';
+}
+
 export async function loadWorldbookData() {
   if (wbInFlight) return wbInFlight;
   wbInFlight = (async () => {
@@ -532,10 +548,10 @@ export async function loadWorldbookData() {
           const em = content.match(/<entry\s+name=["']([^"']+)["']>/i);
           const charName = em ? em[1].trim() : nm.replace(/^主要角色-/, '').trim();
           if (charName) {
-            let badge = (content.match(/警号\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim() || '';
-            if (!badge || badge === '无' || badge.startsWith('（') || badge.startsWith('(')) badge = '';
-            const role = (content.match(/队内定位\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim()
-              || (content.match(/身份\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim() || '未登记定位';
+            const badge = pickWbField(content, '警号');
+            const teamRole = pickWbField(content, '队内定位');
+            const socialRole = pickWbField(content, '社会身份') || pickWbField(content, '社会定位');
+            const role = (badge ? (teamRole || socialRole) : (socialRole || teamRole)) || '未登记';
             res.roster.push({ name: charName, badge, role, order: ord });
           }
         }
@@ -610,7 +626,7 @@ export function auditMessage(msg) {
   try { patch = JSON.parse(pm[1]); if (!Array.isArray(patch)) throw 0; }
   catch {
     add('error', 'JSONPatch 解析失败', '<JSONPatch>', '语法错误（多尾逗号、漏引号或括号未闭合），本轮变量未更新。',
-      '建议重 Roll，或编辑末尾 <JSONPatch> 修好语法后在扩展→MVU变量框架→点“重新处理变量”。', '上一轮 <JSONPatch> JSON 语法有误，请按标准 JSON 数组重新输出。');
+      '建议重 Roll，或编辑末尾 <JSONPatch> 修好语法后点“重新处理变量”。', '上一轮 <JSONPatch> JSON 语法有误，请按标准 JSON 数组重新输出。');
     return out;
   }
 
