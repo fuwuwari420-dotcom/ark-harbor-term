@@ -30,6 +30,7 @@ const FLOAT_POS_KEY = 'ark_term_float_pos_v1';
 const BOOT_KEY = 'ark_boot_chat_day_v2';
 const W = 50, H = 50, EDGE = 35;
 const MARQUEE_DUR = 22000;
+const PING_SYNC_COUNT = 5;
 const clamp = (v, a, b) => {
   const n = Number(v);
   return Number.isFinite(n) ? Math.min(Math.max(n, a), b) : a;
@@ -131,6 +132,7 @@ function randPing(isMira) {
 function rollPings() {
   state.netPing = randPing(false);
   state.roster.forEach(m => { if (m.badge) state.pings[m.name] = randPing(m.name === 'Mira'); });
+  syncStatusBarPing();
 }
 
 function readPos() {
@@ -174,6 +176,29 @@ function saveFloatPos(left, top) {
   try { topWin.localStorage.setItem(FLOAT_POS_KEY, JSON.stringify({ left, top })); } catch {}
 }
 
+function syncStatusBarPing() {
+  topWin.__arkNetStatus = { ping: state.netPing, isUT: state.isUT };
+  const targets = [];
+  doc.querySelectorAll('iframe').forEach(ifr => {
+    try {
+      const d = ifr.contentDocument;
+      const wrap = d?.getElementById('arkStatusWrap');
+      const pEl = d?.getElementById('arkPing');
+      if (wrap && pEl) targets.push({ wrap, pEl });
+    } catch {}
+  });
+  targets.slice(-PING_SYNC_COUNT).forEach(({ wrap, pEl }) => {
+    if (wrap.classList.contains('syncing')) return;
+    if (state.isUT) {
+      pEl.textContent = 'PING: 0ms // DRIFT';
+      pEl.classList.add('ark-ping-drift');
+    } else {
+      pEl.textContent = `PING: ${state.netPing}ms`;
+      pEl.classList.remove('ark-ping-drift');
+    }
+  });
+}
+
 function syncStatusBars() {
   const cfg = getActiveCfg();
   const bIdx = clamp(Number(cfg.syncTheme ? cfg.termThemeIdx : cfg.barThemeIdx) || 0, 0, THEMES.length - 1);
@@ -192,6 +217,7 @@ function syncStatusBars() {
       if (bEl) bEl.textContent = badge;
     } catch {}
   });
+  syncStatusBarPing();
 }
 
 function applyThemeAndFont() {
@@ -275,8 +301,10 @@ function updateAlerts() {
 async function ensureWB(force) {
   if (state.wbLoaded && !force) return;
   const data = await loadWorldbookData();
+  if (!isAlive()) return;
   state.roster = data.roster; state.staticFeed = data.staticFeed; state.isUT = data.isUT;
   state.wbLoaded = true;
+  syncStatusBarPing();
 }
 
 function skipBoot() {
@@ -392,7 +420,7 @@ async function openTerminal() {
   }
 }
 
-function closeTerminal() {
+function closeTerminal(opts) {
   utGlitch.revert();
   const body = doc.getElementById('arkTermBody');
   if (state.tab === 'settings' && body) state.settingsScrollTop = body.scrollTop;
@@ -409,7 +437,7 @@ function closeTerminal() {
   state._skipFloatSaveOnClose = false;
   state.isOpen = false; skipBoot();
   doc.getElementById('ark-term-mask')?.classList.remove('open');
-  state._scheduleTuck?.(10000);
+  if (opts?.skipScheduleTuck !== true) state._scheduleTuck?.(10000);
 }
 
 function renderAnchorBox(ctxText, teamNames, showUnit) {
@@ -938,7 +966,8 @@ function mount() {
       if (finished) return;
       finished = true;
       sh.removeEventListener('transitionend', onEnd);
-      closeTerminal();
+      closeTerminal({ skipScheduleTuck: true });
+      state._cancelTuck?.();
       fab.setAttribute('data-tucked', '1');
     };
     const onEnd = ev => {
@@ -1078,9 +1107,12 @@ function mount() {
   });
 
   const pingTimer = setInterval(() => {
-    if (!isAlive() || !state.isOpen || state.isUT) return;
+    if (!isAlive() || state.isUT) return;
     state.netPing = Math.max(4, state.netPing + Math.floor(Math.random() * 9) - 4);
-    doc.querySelectorAll('.ark-live-ping').forEach(el => { el.textContent = `PING: ${state.netPing}ms`; });
+    if (state.isOpen) {
+      doc.querySelectorAll('.ark-live-ping').forEach(el => { el.textContent = `PING: ${state.netPing}ms`; });
+    }
+    syncStatusBarPing();
   }, 3500);
 
   const utInterval = setInterval(() => {
