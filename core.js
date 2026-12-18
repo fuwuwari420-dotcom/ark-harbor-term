@@ -11,6 +11,22 @@ export const CH_CLASS = {
   '娱乐资讯': 'ch-ent', '暗网频道': 'ch-darknet', '暗网悬赏': 'ch-darknet'
 };
 const TIME_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
+const FEED_SCHEMA = {
+  type: 'array',
+  extensible: true,
+  recursiveExtensible: true,
+  elementType: {
+    type: 'object',
+    properties: {
+      渠道: { type: 'string', required: false },
+      标题: { type: 'string', required: false },
+      内容: { type: 'string', required: false }
+    },
+    extensible: true,
+    recursiveExtensible: true
+  },
+  required: false
+};
 
 let cachedStaticFeed = [];
 let wbInFlight = null;
@@ -280,7 +296,13 @@ export function syncAndTrimFeed() {
   syncingFeed = true;
   try {
     const latest = getLatestStatData();
-    if (!latest.stat || !Array.isArray(latest.stat['资讯'])) return;
+    if (!latest.stat || !('任务清单' in latest.stat)) return;
+    const needInitFeed = !Array.isArray(latest.stat['资讯']);
+    if (needInitFeed) latest.stat = { ...latest.stat, 资讯: [] };
+    const needInitSchema = Boolean(
+      latest.fullVars?.schema?.properties &&
+      !latest.fullVars.schema.properties['资讯']
+    );
     if (!cachedStaticFeed.length) {
       loadWorldbookData().then(() => { if (cachedStaticFeed.length) syncAndTrimFeed(); });
     }
@@ -290,7 +312,7 @@ export function syncAndTrimFeed() {
     const curDist = extractDistrict(latest.stat['当前位置']);
     const curSwipeId = getMsgSwipeId(latest.msgId);
     const meta = readChatMeta();
-    let dirty = false, mvuChanged = false;
+    let dirty = false, mvuChanged = needInitFeed || needInitSchema;
 
     const seenRaw = new Set();
     const rawFeed = [];
@@ -437,7 +459,20 @@ export function syncAndTrimFeed() {
     if (dirty) writeChatMeta(meta);
     if (mvuChanged && latest.msgId !== null && typeof replaceVariables === 'function') {
       try {
-        replaceVariables({ ...latest.fullVars, stat_data: { ...latest.stat, 资讯: kept } }, { type: 'message', message_id: latest.msgId });
+        const nextVars = {
+          ...latest.fullVars,
+          stat_data: { ...latest.stat, 资讯: kept }
+        };
+        if (needInitSchema) {
+          nextVars.schema = {
+            ...latest.fullVars.schema,
+            properties: {
+              ...latest.fullVars.schema.properties,
+              资讯: FEED_SCHEMA
+            }
+          };
+        }
+        replaceVariables(nextVars, { type: 'message', message_id: latest.msgId });
       } catch (e) { console.warn('[特勤处终端] 资讯同步写入失败:', e); }
     }
   } finally {
