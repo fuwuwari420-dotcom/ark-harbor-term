@@ -130,7 +130,7 @@ function randPing(isMira) {
 }
 function rollPings() {
   state.netPing = randPing(false);
-  state.roster.forEach(m => { state.pings[m.name] = randPing(m.name === 'Mira'); });
+  state.roster.forEach(m => { if (m.badge) state.pings[m.name] = randPing(m.name === 'Mira'); });
 }
 
 function readPos() {
@@ -491,13 +491,17 @@ function renderSquad(stat, hdr) {
   const pSet = new Set(present), seen = new Set(), on = [], off = [];
   state.roster.forEach(m => { seen.add(m.name); (pSet.has(m.name) ? on : off).push(m); });
   present.forEach(nm => { if (!seen.has(nm)) on.push({ name: nm, badge: '', role: '当前在场人员' }); });
-  on.forEach(m => { if (!state.pings[m.name]) state.pings[m.name] = randPing(m.name === 'Mira'); });
+  on.forEach(m => { if (m.badge && !state.pings[m.name]) state.pings[m.name] = randPing(m.name === 'Mira'); });
 
   const row = (m, isOff) => {
-    const ms = state.pings[m.name] || 20;
-    const bars = renderSignalBarsHtml(ms, isOff);
-    const txt = isOff ? 'SIGNAL: --' : 'PING: ' + ms + 'ms';
-    return `<div class="ark-unit${isOff ? ' off' : ''}" data-unit="${esc(m.name)}"><div class="ark-unit-top"><div><span style="color:var(--ark-hi);font-weight:bold;font-size:.96em;">${esc(m.name)}</span><span class="ark-unit-badge">${esc(m.badge || '外部关联')}</span></div><span class="ark-unit-ping">${bars}<span>${txt}</span></span></div><div style="font-size:.78em;color:var(--ark-txt);margin-top:4px;">${esc(m.role)}</div></div>`;
+    let pingHtml = '';
+    if (m.badge) {
+      const ms = state.pings[m.name] || 20;
+      const bars = renderSignalBarsHtml(ms, isOff);
+      const txt = isOff ? 'SIGNAL: --' : 'PING: ' + ms + 'ms';
+      pingHtml = `<span class="ark-unit-ping">${bars}<span>${txt}</span></span>`;
+    }
+    return `<div class="ark-unit${isOff ? ' off' : ''}" data-unit="${esc(m.name)}"><div class="ark-unit-top"><div><span style="color:var(--ark-hi);font-weight:bold;font-size:.96em;">${esc(m.name)}</span><span class="ark-unit-badge">${esc(m.badge || 'NON-PSB//非内部人员')}</span></div>${pingHtml}</div><div style="font-size:.78em;color:var(--ark-txt);margin-top:4px;">${esc(m.role)}</div></div>`;
   };
 
   return `${renderAnchorBox(hdr.ctx, present, false)}<div class="ark-sec"><span>PRESENT // 当前在场 (${on.length})</span><span style="cursor:pointer;font-size:.9em;color:var(--ark-dim);" id="arkReloadWb">[刷新档案]</span></div>${on.length ? on.map(m => row(m, false)).join('') : '<div class="ark-empty">当前独自行动，无在场队友。</div>'}<div class="ark-divider">OFF-SCENE // 未在场档案成员 (${off.length})</div>${off.length ? off.map(m => row(m, true)).join('') : '<div style="font-size:.8em;color:var(--ark-dim);text-align:center;padding:8px 0;">全员均在现场。</div>'}`;
