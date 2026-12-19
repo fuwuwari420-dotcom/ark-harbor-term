@@ -414,7 +414,7 @@ async function openTerminal() {
     await ensureWB(true);
     if (!isAlive()) return;
     rollPings();
-    if (!isStreamingBusy()) syncAndTrimFeed();
+    if (!isGeneratingNow()) syncAndTrimFeed();
     syncChatBadge();
     if (state.diagnostics.length > 0 && !state.diagAutoJumped) {
       state.tab = 'settings';
@@ -1207,7 +1207,7 @@ function mount() {
   place(); syncChatBadge(); applyThemeAndFont(); updateAlerts(); ensureWB(false);
   setTimeout(() => { if (isAlive()) syncChatBadge(); }, 500);
   setTimeout(() => {
-    if (!isAlive() || isStreamingBusy()) return;
+    if (!isAlive() || isGeneratingNow()) return;
     syncAndTrimFeed();
     if (state.isOpen) renderAll();
   }, 500);
@@ -1328,7 +1328,7 @@ if (typeof eventOn === 'function') {
           syncChatBadge();
           setTimeout(() => { if (isAlive()) syncChatBadge(); }, 280);
           setTimeout(() => {
-            if (!isAlive() || isStreamingBusy()) return;
+            if (!isAlive() || isGeneratingNow()) return;
             syncAndTrimFeed();
             if (state.isOpen) renderAll();
           }, 400);
@@ -1340,7 +1340,7 @@ if (typeof eventOn === 'function') {
             const ownStat = (lastId !== null && typeof getVariables === 'function')
               ? getVariables({ type: 'message', message_id: lastId })?.stat_data
               : null;
-            if (!isStreamingBusy() && (ev === 'MESSAGE_DELETED' || ownStat)) {
+            if (!isGeneratingNow() && (ev === 'MESSAGE_DELETED' || ownStat)) {
               syncAndTrimFeed();
               if (state.isOpen) renderAll();
             }
