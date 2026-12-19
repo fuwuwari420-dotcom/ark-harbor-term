@@ -11,6 +11,7 @@ export const CH_CLASS = {
   '娱乐资讯': 'ch-ent', '暗网频道': 'ch-darknet', '暗网悬赏': 'ch-darknet'
 };
 const TIME_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
+const FEED_ADD_ITEM_RE = /^\/资讯\/(?:-|\d+)$/;
 const FEED_SCHEMA = {
   type: 'array',
   extensible: true,
@@ -146,6 +147,31 @@ export function getLatestStatData() {
   return { stat: null, msgId: null, fullVars: null };
 }
 
+function getPrevAiFeedKeys(msgId) {
+  if (msgId === null || msgId === undefined || msgId <= 0 || typeof getVariables !== 'function') {
+    return null;
+  }
+  let chatArr = null;
+  try {
+    const st = window.top?.SillyTavern || pWin.SillyTavern || window.SillyTavern;
+    chatArr = st?.getContext?.()?.chat || null;
+  } catch {}
+  for (let i = msgId - 1; i >= Math.max(0, msgId - 10); i--) {
+    if (chatArr && chatArr[i]?.is_user) continue;
+    try {
+      const pv = getVariables({ type: 'message', message_id: i });
+      if (pv && pv.stat_data && Array.isArray(pv.stat_data['资讯'])) {
+        return new Set(
+          pv.stat_data['资讯']
+            .filter(x => x && typeof x === 'object' && x['标题'])
+            .map(itemKey)
+        );
+      }
+    } catch {}
+  }
+  return null;
+}
+
 export function getLatestNewFeedKeys(latestObj) {
   const latest = latestObj || getLatestStatData();
   const out = new Set();
@@ -158,28 +184,7 @@ export function getLatestNewFeedKeys(latestObj) {
     return out;
   }
 
-  let chatArr = null;
-  try {
-    const st = window.top?.SillyTavern || pWin.SillyTavern || window.SillyTavern;
-    chatArr = st?.getContext?.()?.chat || null;
-  } catch {}
-
-  let prevKeys = null;
-  for (let i = latest.msgId - 1; i >= Math.max(0, latest.msgId - 10); i--) {
-    if (chatArr && chatArr[i]?.is_user) continue;
-    try {
-      const pv = getVariables({ type: 'message', message_id: i });
-      if (pv && pv.stat_data && Array.isArray(pv.stat_data['资讯'])) {
-        prevKeys = new Set(
-          pv.stat_data['资讯']
-            .filter(x => x && typeof x === 'object' && x['标题'])
-            .map(itemKey)
-        );
-        break;
-      }
-    } catch {}
-  }
-
+  const prevKeys = getPrevAiFeedKeys(latest.msgId);
   curItems.forEach(it => {
     const k = itemKey(it);
     if (!prevKeys || !prevKeys.has(k)) out.add(k);
@@ -233,14 +238,14 @@ function rollbackSeries(seriesObj, shouldDrop) {
   for (const s of Object.keys(seriesObj)) {
     const h = seriesObj[s];
     if (h && Array.isArray(h.history)) {
-      h.history = h.history.filter(x => !shouldDrop(x));
+      h.history = h.history.filter(x => !shouldDrop(x, s));
       if (!h.history.length) delete seriesObj[s];
       else {
         const last = h.history[h.history.length - 1];
         h.step = last.step;
         h.msgId = last.msgId;
       }
-    } else if (h && shouldDrop(h)) {
+    } else if (h && shouldDrop(h, s)) {
       delete seriesObj[s];
     }
   }
@@ -256,34 +261,46 @@ function pickWeighted(pool) {
   return pool[pool.length - 1];
 }
 
-function countAiAddedFeed(msgId) {
+function countAiAddedFeed(msgId, rawFeed = null, drawnKeys = null) {
   if (msgId === null || msgId === undefined || msgId <= 0) return 0;
   try {
-    if (typeof getChatMessages !== 'function') return 0;
-    const arr = getChatMessages(msgId) || [];
-    const raw = (Array.isArray(arr) ? arr[0]?.message : arr?.message) || '';
-    const pm = raw.match(/<JSONPatch>([\s\S]*?)<\/JSONPatch>/i);
-    if (!pm) return 0;
-    const patch = JSON.parse(pm[1]);
-    if (!Array.isArray(patch)) return 0;
-    let n = 0;
-    patch.forEach(c => {
-      if (!c || typeof c !== 'object') return;
-      if (c.op === 'add' && c.path === '/资讯/-' && c.value && c.value['标题']) {
-        n += 1;
-      } else if ((c.op === 'add' || c.op === 'replace') && c.path === '/资讯' && Array.isArray(c.value)) {
-        n += c.value.filter(x => x && x['标题']).length;
+    if (typeof getChatMessages === 'function') {
+      const arr = getChatMessages(msgId) || [];
+      const raw = (Array.isArray(arr) ? arr[0]?.message : arr?.message) || '';
+      const pm = raw.match(/<JSONPatch>([\s\S]*?)<\/JSONPatch>/i);
+      if (pm) {
+        const patch = JSON.parse(pm[1]);
+        if (Array.isArray(patch)) {
+          let n = 0;
+          patch.forEach(c => {
+            if (!c || typeof c !== 'object') return;
+            if (c.op === 'add' && FEED_ADD_ITEM_RE.test(c.path || '') && c.value && c.value['标题']) {
+              n += 1;
+            } else if ((c.op === 'add' || c.op === 'replace') && c.path === '/资讯' && Array.isArray(c.value)) {
+              n += c.value.filter(x => x && x['标题']).length;
+            }
+          });
+          return n;
+        }
       }
-    });
-    return n;
-  } catch {
-    return 0;
+    }
+  } catch {}
+
+  // 兜底：无 <JSONPatch>（如额外模型解析模式）或解析失败时，对比上一条 AI 楼层变量差集
+  if (Array.isArray(rawFeed) && rawFeed.length) {
+    const prevKeys = getPrevAiFeedKeys(msgId);
+    if (!prevKeys) return rawFeed.length;
+    return rawFeed.filter(it => {
+      const k = itemKey(it);
+      return !prevKeys.has(k) && !(drawnKeys && drawnKeys.has(k));
+    }).length;
   }
+  return 0;
 }
 
-function calcStaticDrawCount(msgId, rawLen) {
-  if (msgId === 0) return Math.min(3, Math.max(0, 5 - rawLen));
-  const aiAdded = countAiAddedFeed(msgId);
+function calcStaticDrawCount(msgId, rawFeed, drawnKeys) {
+  if (msgId === 0) return Math.min(3, Math.max(0, 5 - rawFeed.length));
+  const aiAdded = countAiAddedFeed(msgId, rawFeed, drawnKeys);
   if (aiAdded >= 4) return 0;
   const r = Math.random();
   if (aiAdded === 0) return r < 0.30 ? 0 : (r < 0.75 ? 1 : 2);
@@ -369,14 +386,24 @@ export function syncAndTrimFeed() {
         meta.lastDrawSwipeId = curSwipeId;
         dirty = true;
       } else {
-        // 清理已消失的幽灵记录，但绝不移除 lastMsgSwipes 中的 curSwipeId，防止重复抽取
+        // 清理已消失的幽灵记录，仅精准回滚对应消失条目的系列进度；不移除 lastMsgSwipes 中的 curSwipeId，防止重复抽取
         const vanishedKeys = Object.keys(meta.drawn).filter(k => {
           const v = meta.drawn[k];
           return getRecMsgId(v) === latest.msgId && getRecSwipeId(v) === curSwipeId && !rawKeys.has(k) && !archKeys.has(k);
         });
         if (vanishedKeys.length) {
-          vanishedKeys.forEach(k => delete meta.drawn[k]);
-          rollbackSeries(meta.series, x => x.msgId === latest.msgId && (x.swipeId ?? 0) === curSwipeId && !rawKeys.has(itemKey(x)));
+          const dropTargets = new Set();
+          vanishedKeys.forEach(k => {
+            delete meta.drawn[k];
+            const sItem = staticByKey.get(k);
+            if (sItem?.series) dropTargets.add(`${sItem.series}::${sItem.step}`);
+          });
+          if (dropTargets.size) {
+            rollbackSeries(
+              meta.series,
+              (x, s) => x.msgId === latest.msgId && (x.swipeId ?? 0) === curSwipeId && dropTargets.has(`${s}::${x.step}`)
+            );
+          }
           dirty = true;
         }
       }
@@ -393,7 +420,10 @@ export function syncAndTrimFeed() {
       meta.lastMsgSwipes.push(curSwipeId);
       dirty = true;
 
-      const drawCount = calcStaticDrawCount(latest.msgId, rawFeed.length);
+      const curDrawnKeys = new Set(
+        Object.keys(meta.drawn).filter(k => getRecMsgId(meta.drawn[k]) === latest.msgId && getRecSwipeId(meta.drawn[k]) === curSwipeId)
+      );
+      const drawCount = calcStaticDrawCount(latest.msgId, rawFeed, curDrawnKeys);
 
       const usedKeys = new Set([
         ...rawFeed.map(itemKey),
@@ -624,10 +654,20 @@ export function auditMessage(msg) {
   if (!msg) return out;
   const add = (level, title, path, reason, fix, promptHint) => out.push({ level, title, path, reason, fix, promptHint });
 
-  if (/<status_ark>[\s\S]*?<OBJ>[\s\S]*?<\/status_ark>/i.test(msg)) {
-    add('warn', '状态栏残留旧版 <OBJ>', '<status_ark>', '顶部多输出了旧版 <OBJ>，略微浪费 Token。',
-      '一般不影响显示，可提醒 AI 顶部只需输出 [[ID=... | CTX=...]]。', '顶部 <status_ark> 只输出 [[ID=... | CTX=...]]，不要写 <OBJ>。');
+  const statusMatch = msg.match(/<status_ark>([\s\S]*?)<\/status_ark>/i);
+  if (statusMatch) {
+    const statusBody = statusMatch[1];
+    if (/<OBJ>/i.test(statusBody)) {
+      add('warn', '状态栏残留旧版 <OBJ>', '<status_ark>', '顶部多输出了旧版 <OBJ>，略微浪费 Token。',
+        '一般不影响显示，可提醒 AI 顶部只需输出 [[ID=... | CTX=...]]。', '顶部 <status_ark> 只输出 [[ID=... | CTX=...]]，不要写 <OBJ>。');
+    }
+    const bracketMatch = statusBody.match(/\[\[([\s\S]*?)\]\]/);
+    if (bracketMatch && /\|\s*(?:TIME|LOC|TEAM)\s*=/i.test(bracketMatch[1])) {
+      add('warn', '状态栏残留冗余字段', '<status_ark>', '顶部 [[...]] 内多写了 TIME / LOC / TEAM，这些字段已由前端从 MVU 自动渲染。',
+        '不影响显示（前端会跳过这些字段），可提醒 AI 顶部只保留 ID 与 CTX。', '顶部 <status_ark> 只保留 [[ID=... | CTX=...]]，不要写 TIME=、LOC= 或 TEAM=。');
+    }
   }
+
   const pm = msg.match(/<JSONPatch>([\s\S]*?)<\/JSONPatch>/i);
   if (!pm) return out;
   let patch;
@@ -669,7 +709,7 @@ export function auditMessage(msg) {
     if (op === 'add' && path.endsWith('/items/-') && (!v || typeof v['目标地点'] !== 'string' || typeof v['行动内容'] !== 'string')) {
       add('error', '新增行动缺字段', path, '缺少 目标地点 或 行动内容。', '补全字段，否则折叠任务栏不显示。', '新增行动必须含 目标地点 与 行动内容。');
     }
-    if (op === 'add' && (path === '/资讯/-' || path === '/资讯')) {
+    if (op === 'add' && (path === '/资讯' || FEED_ADD_ITEM_RE.test(path))) {
       const isArrInit = path === '/资讯' && Array.isArray(v);
       const items = isArrInit ? v : [v];
       items.forEach((it, idx) => {
