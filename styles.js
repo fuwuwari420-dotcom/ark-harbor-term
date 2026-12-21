@@ -30,6 +30,7 @@ export const TERMINAL_CSS = `
   box-sizing:border-box !important; border-radius:0 !important;
   padding:clamp(8px, 2vw, 24px);
   background:rgba(0,0,0,.62);
+  contain:layout style;
 }
 #ark-term-mask.open { display:flex !important; }
 
@@ -46,6 +47,7 @@ export const TERMINAL_CSS = `
   font-family:Consolas,Monaco,'PingFang SC','Microsoft YaHei',monospace;
   font-size:14px; display:flex; flex-direction:column; position:relative; overflow:hidden;
   box-shadow:0 18px 50px rgba(0,0,0,.72) !important; pointer-events:auto;
+  contain:layout style; isolation:isolate;
 }
 
 /* 中心弹窗：桌面和手机都保持独立窗口，不跟随全屏模式 */
@@ -117,7 +119,7 @@ export const TERMINAL_CSS = `
 
 #ark-term-shell * { box-sizing:border-box; }
 #ark-term-shell button, #ark-term-shell input { font-family:inherit !important; }
-.ark-scan { position:absolute; inset:0; pointer-events:none; z-index:1; background:linear-gradient(rgba(0,0,0,0) 50%, var(--ark-tint) 50%); background-size:100% 2px; }
+.ark-scan { position:absolute; inset:0; pointer-events:none; z-index:1; background:linear-gradient(rgba(0,0,0,0) 50%, var(--ark-tint) 50%); background-size:100% 2px; transform:translateZ(0); contain:strict; }
 
 #ark-boot-overlay {
   position:absolute; inset:0; z-index:50; background:var(--ark-bg); color:var(--ark-txt);
@@ -158,7 +160,7 @@ export const TERMINAL_CSS = `
 }
 #ark-term-mask.float-mode #ark-resize-grip { display:block; }
 
-.ark-body { position:relative; z-index:2; flex:1; overflow-y:auto; padding:14px; }
+.ark-body { position:relative; z-index:2; flex:1; overflow-y:auto; padding:14px; contain:layout paint style; transform:translateZ(0); }
 .ark-body::-webkit-scrollbar { width:4px; }
 .ark-body::-webkit-scrollbar-thumb { background:var(--ark-brd); }
 .ark-home-wrap { min-height:100%; display:flex; flex-direction:column; }
