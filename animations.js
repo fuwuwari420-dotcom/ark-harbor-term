@@ -22,23 +22,24 @@ export const ANIMATIONS_CSS = `
 .ark-red-track { animation: arkMarquee 22s linear infinite; }
 .ark-red-ticker:hover .ark-red-track { animation-play-state: paused; }
 
-/* ==================== 2. 全局 CRT 慢速扫描带 & 切页淡入 ==================== */
+/* ==================== 2. 全局 CRT 慢速扫描带（纯 GPU translate3d）& 切页淡入 ==================== */
 @keyframes arkCrtSweep {
-  0%   { top: -24%; opacity: 0; }
+  0%   { transform: translate3d(0, -120%, 0); opacity: 0; }
   10%  { opacity: .045; }
   85%  { opacity: .045; }
-  100% { top: 105%; opacity: 0; }
+  100% { transform: translate3d(0, 525%, 0); opacity: 0; }
 }
 .ark-crt-beam {
-  position: absolute; left: 0; right: 0; top: -24%; height: 20%;
+  position: absolute; left: 0; right: 0; top: 0; height: 20%;
   background: linear-gradient(to bottom, transparent, var(--ark-acc), transparent);
   pointer-events: none; z-index: 1;
+  will-change: transform, opacity;
   animation: arkCrtSweep 7.5s linear infinite;
 }
 
 @keyframes arkTabFade {
-  from { opacity: 0; transform: translateY(3px); }
-  to   { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; transform: translate3d(0, 3px, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 .ark-tab-fade { animation: arkTabFade .16s ease-out; }
 
@@ -86,19 +87,17 @@ export const ANIMATIONS_CSS = `
 /* ==================== 5. 统一平滑高度抽屉（大任务 / 子阶段 / 证物 / 字号）+ 证物依次滑入 ==================== */
 .ark-collapse {
   overflow: hidden;
-  will-change: height;
   contain: layout style;
 }
 .ark-collapse-inner {
   transition: opacity .24s cubic-bezier(.22, 1, .36, 1),
               transform .28s cubic-bezier(.22, 1, .36, 1);
-  transform: translateY(0);
+  transform: translate3d(0, 0, 0);
   opacity: 1;
-  will-change: opacity, transform;
 }
 .ark-collapse.is-closed > .ark-collapse-inner {
   opacity: 0;
-  transform: translateY(-5px);
+  transform: translate3d(0, -5px, 0);
   transition: opacity .16s cubic-bezier(.4, 0, .2, 1),
               transform .20s cubic-bezier(.4, 0, .2, 1);
 }
@@ -144,22 +143,21 @@ export const ANIMATIONS_CSS = `
 
 #ark-term-shell .ark-ev-row {
   opacity: 1;
-  transform: translateX(0);
-  will-change: opacity, transform;
+  transform: translate3d(0, 0, 0);
 }
 @keyframes arkEvSlideIn {
-  0%   { opacity: 0; transform: translateX(-16px); }
-  100% { opacity: 1; transform: translateX(0); }
+  0%   { opacity: 0; transform: translate3d(-16px, 0, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 #ark-term-shell .ark-ev-row.ev-enter {
   opacity: 0;
-  transform: translateX(-16px);
+  transform: translate3d(-16px, 0, 0);
   animation: arkEvSlideIn .28s cubic-bezier(.22, 1, .36, 1) forwards;
   animation-delay: var(--ev-delay, 0ms);
 }
 @keyframes arkEvSlideOut {
-  0%   { opacity: 1; transform: translateX(0); }
-  100% { opacity: 0; transform: translateX(-10px); }
+  0%   { opacity: 1; transform: translate3d(0, 0, 0); }
+  100% { opacity: 0; transform: translate3d(-10px, 0, 0); }
 }
 #ark-term-shell .ark-ev-row.ev-leave {
   animation: arkEvSlideOut .16s cubic-bezier(.4, 0, .2, 1) forwards;
@@ -346,76 +344,83 @@ export function renderSignalBarsHtml(ms, isOff) {
 export function toggleCollapse(box, open, opts = {}) {
   if (!box) return;
   const parentBox = box.parentElement?.closest('.ark-collapse');
-  if (parentBox && !parentBox.classList.contains('is-closed') && parentBox.style.height && parentBox.style.height !== 'auto') {
-    parentBox.style.height = 'auto';
+  if (parentBox && !parentBox.classList.contains('is-closed')) {
+    if (parentBox._anim) {
+      try { parentBox._anim.cancel(); } catch {}
+      parentBox._anim = null;
+    }
+    if (parentBox.style.height && parentBox.style.height !== 'auto') {
+      parentBox.style.height = 'auto';
+    }
   }
 
-  const dur = open ? (opts.openMs || 300) : (opts.closeMs || 240);
+  const dur = open ? (opts.openMs || 280) : (opts.closeMs || 220);
   const ease = open ? 'cubic-bezier(.22, 1, .36, 1)' : 'cubic-bezier(.4, 0, .2, 1)';
   const animId = (box._animId || 0) + 1;
   box._animId = animId;
 
-  if (box._endTimer) { clearTimeout(box._endTimer); box._endTimer = null; }
-  if (box._endHandler) { box.removeEventListener('transitionend', box._endHandler); box._endHandler = null; }
-
   const curH = box.getBoundingClientRect().height;
-  box.style.transition = 'none';
-  box.style.height = curH + 'px';
-  void box.offsetHeight;
+  if (box._anim) {
+    try { box._anim.cancel(); } catch {}
+    box._anim = null;
+  }
 
   if (open) {
     box.classList.remove('is-closed');
+    box.style.height = 'auto';
     const targetH = box.scrollHeight;
-    box.style.transition = `height ${dur}ms ${ease}`;
-    box.style.height = targetH + 'px';
-
-    const finish = () => {
-      if (box._animId !== animId) return;
-      box.style.transition = '';
+    if (Math.abs(targetH - curH) < 1 || typeof box.animate !== 'function') {
       box.style.height = 'auto';
-      box.removeEventListener('transitionend', onEnd);
-      box._endHandler = null;
-      if (box._endTimer) { clearTimeout(box._endTimer); box._endTimer = null; }
+      return;
+    }
+    box.style.height = targetH + 'px';
+    const anim = box.animate(
+      [{ height: curH + 'px' }, { height: targetH + 'px' }],
+      { duration: dur, easing: ease }
+    );
+    box._anim = anim;
+    anim.onfinish = () => {
+      if (box._animId !== animId) return;
+      box._anim = null;
+      box.style.height = 'auto';
     };
-    const onEnd = e => { if (e.target === box && e.propertyName === 'height') finish(); };
-    box._endHandler = onEnd;
-    box.addEventListener('transitionend', onEnd);
-    box._endTimer = setTimeout(finish, dur + 50);
   } else {
     box.classList.add('is-closed');
-    box.style.transition = `height ${dur}ms ${ease}`;
-    box.style.height = '0px';
-
-    const finish = () => {
-      if (box._animId !== animId) return;
-      box.style.transition = '';
+    if (curH < 1 || typeof box.animate !== 'function') {
       box.style.height = '0px';
-      box.removeEventListener('transitionend', onEnd);
-      box._endHandler = null;
-      if (box._endTimer) { clearTimeout(box._endTimer); box._endTimer = null; }
+      opts.onCollapsed?.();
+      return;
+    }
+    box.style.height = '0px';
+    const anim = box.animate(
+      [{ height: curH + 'px' }, { height: '0px' }],
+      { duration: dur, easing: ease }
+    );
+    box._anim = anim;
+    anim.onfinish = () => {
+      if (box._animId !== animId) return;
+      box._anim = null;
+      box.style.height = '0px';
       opts.onCollapsed?.();
     };
-    const onEnd = e => { if (e.target === box && e.propertyName === 'height') finish(); };
-    box._endHandler = onEnd;
-    box.addEventListener('transitionend', onEnd);
-    box._endTimer = setTimeout(finish, dur + 50);
   }
 }
 
 export function animateEvidenceRows(listEl, open) {
   if (!listEl) return;
   const rows = Array.from(listEl.querySelectorAll('.ark-ev-row'));
+  if (!rows.length) return;
   const total = rows.length;
+  rows.forEach(row => row.classList.remove('ev-enter', 'ev-leave'));
+  void listEl.offsetWidth;
   rows.forEach((row, idx) => {
-    row.classList.remove('ev-enter', 'ev-leave');
-    void row.offsetWidth;
     if (open) {
-      const delay = Math.min(idx * 45, 270);
+      const delay = Math.min(idx * 40, 240);
       row.style.setProperty('--ev-delay', delay + 'ms');
       row.classList.add('ev-enter');
     } else {
       const revIdx = total - 1 - idx;
-      const delay = Math.min(revIdx * 16, 90);
+      const delay = Math.min(revIdx * 14, 80);
       row.style.setProperty('--ev-out-delay', delay + 'ms');
       row.classList.add('ev-leave');
     }
