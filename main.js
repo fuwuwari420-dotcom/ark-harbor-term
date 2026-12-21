@@ -9,6 +9,7 @@ import {
 import {
   ANIM_SVG_DEFS, ANIMATIONS_CSS,
   getChannelIconHtml, renderSignalBarsHtml,
+  toggleCollapse, animateEvidenceRows,
   scrambleRollText, setFabWaiting, triggerFabSyncPulse,
   createUtGlitchController
 } from './animations.js';
@@ -46,7 +47,8 @@ const state = {
   feedChannel: 'all', feedMode: 'active', marqueeStartAt: 0,
   roster: [], staticFeed: [], isUT: false, wbLoaded: false,
   diagnostics: [], diagAutoJumped: false, pings: {}, netPing: 14, _feedView: [], _bootTimers: [],
-  collapsedCases: new Set(), collapsedTasks: new Set(), justPinnedKey: null, _shouldRollBadge: false,
+  collapsedCases: new Set(), collapsedTasks: new Set(), collapsedEvs: new Set(),
+  justPinnedKey: null, _shouldRollBadge: false,
   _scheduleTuck: null, _cancelTuck: null, _syncViewport: null
 };
 
@@ -574,18 +576,21 @@ function renderMissions(stat) {
   return hdr + cases.map((c, idx) => {
     const ck = `${c.maj}::${idx}`;
     const caseCollapsed = state.collapsedCases.has(ck);
+    const evCollapsed = state.collapsedEvs.has(ck);
     const tHtml = (c.task_list || []).filter(t => t?.task).map((t, j) => {
       const tk = `${c.maj}::${t.task}::${j}`;
       const collapsed = state.collapsedTasks.has(tk);
       const iHtml = (t.items || []).filter(it => it?.['行动内容']).map(it =>
         `<div class="ark-act-row"><div class="ark-act-txt">${esc(it['行动内容'])}</div>${it['目标地点'] ? `<div class="ark-act-loc">${esc(it['目标地点'])}</div>` : ''}</div>`
       ).join('');
-      return `<div style="margin-bottom:7px;"><button type="button" class="ark-tas-head" data-taskey="${esc(tk)}">${esc(t.task)}</button><div class="ark-drawer${collapsed ? ' collapsed' : ''}"><div class="ark-drawer-inner">${iHtml}</div></div></div>`;
+      return `<div style="margin-bottom:7px;"><button type="button" class="ark-tas-head" data-taskey="${esc(tk)}">${esc(t.task)}</button><div class="ark-collapse${collapsed ? ' is-closed' : ''}" style="height:${collapsed ? '0px' : 'auto'};"><div class="ark-collapse-inner">${iHtml}</div></div></div>`;
     }).join('');
     const evs = (c['物证与线索'] || []).filter(e => e?.['物证名']);
-    const evHtml = `<div style="margin-top:9px;padding-top:8px;border-top:1px dashed var(--ark-brd);"><div style="font-size:.72em;color:var(--ark-acc);letter-spacing:1px;margin-bottom:4px;">EVIDENCE &amp; CLUES // 物证与线索 (${evs.length})</div>` +
-      (evs.length ? evs.map(ev => `<div class="ark-ev-row"><div><div style="color:var(--ark-hi);font-weight:bold;">${esc(ev['物证名'])}</div><div style="font-size:.82em;color:var(--ark-dim);margin-top:2px;">发现地点：${esc(ev['发现地点'] || '未知')}</div></div><span class="ark-tag" style="flex-shrink:0;">${esc(ev['状态'] || '已收录')}</span></div>`).join('') : '<div style="font-size:.78em;color:var(--ark-dim);">暂未提取物证或线索。</div>') + '</div>';
-    return `<div class="ark-case${caseCollapsed ? ' is-collapsed' : ''}"><button type="button" class="ark-maj-head" data-casekey="${esc(ck)}"><span>${esc(c.maj)}</span><span class="ark-caret">▼</span></button><div class="ark-drawer${caseCollapsed ? ' collapsed' : ''}"><div class="ark-drawer-inner"><div class="ark-maj-deco">DIRECTIVE_${String(idx + 1).padStart(2, '0')} // SQUAD_07 · TRACKING</div><div class="ark-tas-wrap">${tHtml}</div>${evHtml}</div></div></div>`;
+    const evRowsHtml = evs.length
+      ? evs.map(ev => `<div class="ark-ev-row"><div class="ark-ev-top"><div class="ark-ev-name">${esc(ev['物证名'])}</div><span class="ark-tag ark-ev-status">${esc(ev['状态'] || '已收录')}</span></div><div class="ark-ev-loc">发现地点：${esc(ev['发现地点'] || '未知')}</div></div>`).join('')
+      : '<div style="font-size:.78em;color:var(--ark-dim);padding-top:3px;">暂未提取物证或线索。</div>';
+    const evHtml = `<div class="ark-ev-block${evCollapsed ? ' is-collapsed' : ''}"><button type="button" class="ark-ev-head" data-evkey="${esc(ck)}"><span>EVIDENCE &amp; CLUES // 物证与线索 (${evs.length})</span><span class="ark-caret">▼</span></button><div class="ark-collapse${evCollapsed ? ' is-closed' : ''}" style="height:${evCollapsed ? '0px' : 'auto'};"><div class="ark-ev-list">${evRowsHtml}</div></div></div>`;
+    return `<div class="ark-case${caseCollapsed ? ' is-collapsed' : ''}"><button type="button" class="ark-maj-head" data-casekey="${esc(ck)}"><span>${esc(c.maj)}</span><span class="ark-caret">▼</span></button><div class="ark-collapse${caseCollapsed ? ' is-closed' : ''}" style="height:${caseCollapsed ? '0px' : 'auto'};"><div class="ark-collapse-inner"><div class="ark-maj-deco">DIRECTIVE_${String(idx + 1).padStart(2, '0')} // SQUAD_07 · TRACKING</div><div class="ark-tas-wrap">${tHtml}</div>${evHtml}</div></div></div>`;
   }).join('');
 }
 
@@ -714,8 +719,8 @@ function renderSettings(cfg) {
     <div style="display:flex;gap:6px;margin-bottom:14px;"><input type="text" class="ark-in" id="arkBadgeIn" value="${esc(cfg.badgeId)}" /><button class="ark-btn" id="arkRandBadge" style="flex-shrink:0;">随机</button></div>
     <div class="ark-fold${state.fontFoldOpen ? ' is-open' : ''}" id="arkFontFold">
       <button type="button" class="ark-fold-head" id="arkFontHead"><span>TYPOGRAPHY // 独立字号调节</span><span class="ark-fold-meta"><span id="arkFontPreview">${fontPreview}</span><span class="ark-fold-caret">▼</span></span></button>
-      <div class="ark-drawer${state.fontFoldOpen ? '' : ' collapsed'}" id="arkFontDrawer">
-        <div class="ark-drawer-inner">
+      <div class="ark-collapse${state.fontFoldOpen ? '' : ' is-closed'}" id="arkFontDrawer" style="height:${state.fontFoldOpen ? 'auto' : '0px'};">
+        <div class="ark-collapse-inner">
           <div class="ark-fold-body">
             <div style="margin-bottom:10px;font-size:.84em;"><div style="display:flex;justify-content:space-between;color:var(--ark-dim);"><span>终端字号</span><span id="arkTfv" style="color:var(--ark-acc);">${cfg.termFontSize}px</span></div><input type="range" class="ark-range" id="arkTfs" style="--pct:${pctT}%;" min="12" max="18" step="1" value="${cfg.termFontSize}" /></div>
             <div style="margin-bottom:6px;font-size:.84em;"><div style="display:flex;justify-content:space-between;color:var(--ark-dim);"><span>状态栏字号</span><span id="arkBfv" style="color:var(--ark-acc);">${Number(cfg.barFontSize).toFixed(2)}em</span></div><input type="range" class="ark-range" id="arkBfs" style="--pct:${pctB}%;" min="0.85" max="1.65" step="0.05" value="${cfg.barFontSize}" /></div>
@@ -799,23 +804,49 @@ function renderAll() {
     btn.addEventListener('click', () => {
       const ck = btn.dataset.casekey;
       const card = btn.closest('.ark-case');
-      const drawer = btn.nextElementSibling;
-      const nowCollapsed = !state.collapsedCases.has(ck);
-      if (nowCollapsed) state.collapsedCases.add(ck);
-      else state.collapsedCases.delete(ck);
-      card?.classList.toggle('is-collapsed', nowCollapsed);
-      drawer?.classList.toggle('collapsed', nowCollapsed);
+      const box = btn.nextElementSibling;
+      const willOpen = state.collapsedCases.has(ck);
+      if (willOpen) state.collapsedCases.delete(ck);
+      else state.collapsedCases.add(ck);
+      card?.classList.toggle('is-collapsed', !willOpen);
+      toggleCollapse(box, willOpen, { openMs: 320, closeMs: 250 });
     });
   });
 
   body.querySelectorAll('.ark-tas-head').forEach(btn => {
     btn.addEventListener('click', () => {
       const tk = btn.dataset.taskey;
-      const drawer = btn.nextElementSibling;
-      const nowCollapsed = !state.collapsedTasks.has(tk);
-      if (nowCollapsed) state.collapsedTasks.add(tk);
-      else state.collapsedTasks.delete(tk);
-      drawer?.classList.toggle('collapsed', nowCollapsed);
+      const box = btn.nextElementSibling;
+      const willOpen = state.collapsedTasks.has(tk);
+      if (willOpen) state.collapsedTasks.delete(tk);
+      else state.collapsedTasks.add(tk);
+      toggleCollapse(box, willOpen, { openMs: 240, closeMs: 200 });
+    });
+  });
+
+  body.querySelectorAll('.ark-ev-head').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const ek = btn.dataset.evkey;
+      const block = btn.closest('.ark-ev-block');
+      const box = btn.nextElementSibling;
+      const listEl = box?.querySelector('.ark-ev-list');
+      const willOpen = state.collapsedEvs.has(ek);
+      if (willOpen) state.collapsedEvs.delete(ek);
+      else state.collapsedEvs.add(ek);
+      block?.classList.toggle('is-collapsed', !willOpen);
+
+      if (willOpen) {
+        animateEvidenceRows(listEl, true);
+        toggleCollapse(box, true, { openMs: 320 });
+      } else {
+        animateEvidenceRows(listEl, false);
+        toggleCollapse(box, false, {
+          closeMs: 240,
+          onCollapsed: () => {
+            listEl?.querySelectorAll('.ark-ev-row').forEach(r => r.classList.remove('ev-leave'));
+          }
+        });
+      }
     });
   });
 
@@ -851,7 +882,7 @@ function renderAll() {
   doc.getElementById('arkFontHead')?.addEventListener('click', () => {
     state.fontFoldOpen = !state.fontFoldOpen;
     doc.getElementById('arkFontFold')?.classList.toggle('is-open', state.fontFoldOpen);
-    doc.getElementById('arkFontDrawer')?.classList.toggle('collapsed', !state.fontFoldOpen);
+    toggleCollapse(doc.getElementById('arkFontDrawer'), state.fontFoldOpen, { openMs: 240, closeMs: 200 });
   });
 
   doc.getElementById('arkTfs')?.addEventListener('input', e => {
@@ -1344,6 +1375,7 @@ if (typeof eventOn === 'function') {
           state.wbLoaded = false;
           state.collapsedCases.clear();
           state.collapsedTasks.clear();
+          state.collapsedEvs.clear();
           stopFabWaiting();
           syncChatBadge();
           setTimeout(() => { if (isAlive()) syncChatBadge(); }, 280);
