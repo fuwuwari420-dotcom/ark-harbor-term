@@ -83,13 +83,25 @@ export const ANIMATIONS_CSS = `
   animation: arkDotsStep 1.8s steps(1) infinite;
 }
 
-/* ==================== 5. 统一平滑抽屉（大任务 maj / 子阶段 task / 设置字号）+ 1A 悬停微阻尼 ==================== */
-.ark-drawer {
-  display: grid; grid-template-rows: 1fr; opacity: 1;
-  transition: grid-template-rows .22s ease, opacity .18s ease;
+/* ==================== 5. 统一平滑高度抽屉（大任务 / 子阶段 / 证物 / 字号）+ 证物依次滑入 ==================== */
+.ark-collapse {
+  overflow: hidden;
+  will-change: height;
+  contain: layout style;
 }
-.ark-drawer.collapsed { grid-template-rows: 0fr; opacity: 0; }
-.ark-drawer-inner { overflow: hidden; }
+.ark-collapse-inner {
+  transition: opacity .24s cubic-bezier(.22, 1, .36, 1),
+              transform .28s cubic-bezier(.22, 1, .36, 1);
+  transform: translateY(0);
+  opacity: 1;
+  will-change: opacity, transform;
+}
+.ark-collapse.is-closed > .ark-collapse-inner {
+  opacity: 0;
+  transform: translateY(-5px);
+  transition: opacity .16s cubic-bezier(.4, 0, .2, 1),
+              transform .20s cubic-bezier(.4, 0, .2, 1);
+}
 
 .ark-maj-head {
   all: unset; box-sizing: border-box; width: 100%;
@@ -97,7 +109,10 @@ export const ANIMATIONS_CSS = `
   color: var(--ark-hi); font-weight: bold; font-size: .98em;
   cursor: pointer; user-select: none;
 }
-.ark-case.is-collapsed .ark-caret { transform: rotate(-90deg); }
+.ark-case.is-collapsed > .ark-maj-head .ark-caret,
+.ark-ev-block.is-collapsed > .ark-ev-head .ark-caret {
+  transform: rotate(-90deg);
+}
 
 .ark-tas-head {
   all: unset; box-sizing: border-box; width: 100%; display: block;
@@ -125,6 +140,30 @@ export const ANIMATIONS_CSS = `
 }
 #ark-term-shell .ark-act-row:hover {
   padding-left: 13px; border-left-color: var(--ark-acc);
+}
+
+#ark-term-shell .ark-ev-row {
+  opacity: 1;
+  transform: translateX(0);
+  will-change: opacity, transform;
+}
+@keyframes arkEvSlideIn {
+  0%   { opacity: 0; transform: translateX(-16px); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+#ark-term-shell .ark-ev-row.ev-enter {
+  opacity: 0;
+  transform: translateX(-16px);
+  animation: arkEvSlideIn .28s cubic-bezier(.22, 1, .36, 1) forwards;
+  animation-delay: var(--ev-delay, 0ms);
+}
+@keyframes arkEvSlideOut {
+  0%   { opacity: 1; transform: translateX(0); }
+  100% { opacity: 0; transform: translateX(-10px); }
+}
+#ark-term-shell .ark-ev-row.ev-leave {
+  animation: arkEvSlideOut .16s cubic-bezier(.4, 0, .2, 1) forwards;
+  animation-delay: var(--ev-out-delay, 0ms);
 }
 
 /* ==================== 6. 队友 3 格硬像素信号柱（无发光） ==================== */
@@ -302,6 +341,85 @@ export function getChannelIconHtml(ch) {
 export function renderSignalBarsHtml(ms, isOff) {
   const lvl = isOff ? 's0' : (ms < 180 ? 's3' : (ms < 600 ? 's2' : 's1'));
   return `<span class="ark-sig-bars ${lvl}"><i></i><i></i><i></i></span>`;
+}
+
+export function toggleCollapse(box, open, opts = {}) {
+  if (!box) return;
+  const parentBox = box.parentElement?.closest('.ark-collapse');
+  if (parentBox && !parentBox.classList.contains('is-closed') && parentBox.style.height && parentBox.style.height !== 'auto') {
+    parentBox.style.height = 'auto';
+  }
+
+  const dur = open ? (opts.openMs || 300) : (opts.closeMs || 240);
+  const ease = open ? 'cubic-bezier(.22, 1, .36, 1)' : 'cubic-bezier(.4, 0, .2, 1)';
+  const animId = (box._animId || 0) + 1;
+  box._animId = animId;
+
+  if (box._endTimer) { clearTimeout(box._endTimer); box._endTimer = null; }
+  if (box._endHandler) { box.removeEventListener('transitionend', box._endHandler); box._endHandler = null; }
+
+  const curH = box.getBoundingClientRect().height;
+  box.style.transition = 'none';
+  box.style.height = curH + 'px';
+  void box.offsetHeight;
+
+  if (open) {
+    box.classList.remove('is-closed');
+    const targetH = box.scrollHeight;
+    box.style.transition = `height ${dur}ms ${ease}`;
+    box.style.height = targetH + 'px';
+
+    const finish = () => {
+      if (box._animId !== animId) return;
+      box.style.transition = '';
+      box.style.height = 'auto';
+      box.removeEventListener('transitionend', onEnd);
+      box._endHandler = null;
+      if (box._endTimer) { clearTimeout(box._endTimer); box._endTimer = null; }
+    };
+    const onEnd = e => { if (e.target === box && e.propertyName === 'height') finish(); };
+    box._endHandler = onEnd;
+    box.addEventListener('transitionend', onEnd);
+    box._endTimer = setTimeout(finish, dur + 50);
+  } else {
+    box.classList.add('is-closed');
+    box.style.transition = `height ${dur}ms ${ease}`;
+    box.style.height = '0px';
+
+    const finish = () => {
+      if (box._animId !== animId) return;
+      box.style.transition = '';
+      box.style.height = '0px';
+      box.removeEventListener('transitionend', onEnd);
+      box._endHandler = null;
+      if (box._endTimer) { clearTimeout(box._endTimer); box._endTimer = null; }
+      opts.onCollapsed?.();
+    };
+    const onEnd = e => { if (e.target === box && e.propertyName === 'height') finish(); };
+    box._endHandler = onEnd;
+    box.addEventListener('transitionend', onEnd);
+    box._endTimer = setTimeout(finish, dur + 50);
+  }
+}
+
+export function animateEvidenceRows(listEl, open) {
+  if (!listEl) return;
+  const rows = Array.from(listEl.querySelectorAll('.ark-ev-row'));
+  const total = rows.length;
+  rows.forEach((row, idx) => {
+    row.classList.remove('ev-enter', 'ev-leave');
+    void row.offsetWidth;
+    if (open) {
+      const delay = Math.min(idx * 45, 270);
+      row.style.setProperty('--ev-delay', delay + 'ms');
+      row.classList.add('ev-enter');
+    } else {
+      const revIdx = total - 1 - idx;
+      const delay = Math.min(revIdx * 16, 90);
+      row.style.setProperty('--ev-out-delay', delay + 'ms');
+      row.classList.add('ev-leave');
+    }
+  });
 }
 
 export function scrambleRollText(el, finalStr, ms = 170) {
