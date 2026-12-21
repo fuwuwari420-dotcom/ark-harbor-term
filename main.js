@@ -57,10 +57,31 @@ let fabWaitStartedAt = 0;
 let fabIdleHits = 0;
 let diagToastTimer = null;
 let pingReqTimer = null;
+let feedSyncTimers = [];
 let chatLoadMuteUntil = Date.now() + 1800;
 
 const isOffDuty = stat => /下班|休假/.test(String(stat?.['执勤状态'] || ''));
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+
+function clearFeedSyncTimers() {
+  feedSyncTimers.forEach(clearTimeout);
+  feedSyncTimers = [];
+}
+
+function scheduleFeedSync(delays = [220, 650, 1400]) {
+  clearFeedSyncTimers();
+  delays.forEach(ms => {
+    const t = setTimeout(() => {
+      if (!isAlive() || isGeneratingNow()) return;
+      if (syncAndTrimFeed()) {
+        clearFeedSyncTimers();
+        syncStatusBars();
+        if (state.isOpen) renderAll();
+      }
+    }, ms);
+    feedSyncTimers.push(t);
+  });
+}
 
 function isStreamingBusy() {
   try {
@@ -1187,6 +1208,7 @@ function mount() {
 
   const cleanup = () => {
     cancelTuck();
+    clearFeedSyncTimers();
     clearTimeout(fabWaitFallbackTimer);
     clearInterval(fabWaitWatchTimer);
     clearTimeout(diagToastTimer);
@@ -1206,11 +1228,7 @@ function mount() {
 
   place(); syncChatBadge(); applyThemeAndFont(); updateAlerts(); ensureWB(false);
   setTimeout(() => { if (isAlive()) syncChatBadge(); }, 500);
-  setTimeout(() => {
-    if (!isAlive() || isGeneratingNow()) return;
-    syncAndTrimFeed();
-    if (state.isOpen) renderAll();
-  }, 500);
+  scheduleFeedSync([500, 1200]);
   setTimeout(() => { if (isAlive()) syncChatBadge(); }, 1500);
   topWin.addEventListener('resize', handleViewportChange);
   topWin.visualViewport?.addEventListener('resize', handleViewportChange);
@@ -1259,18 +1277,19 @@ if (typeof eventOn === 'function') {
   eventOn('mag_variable_update_ended', () => {
     if (!isAlive()) return;
     stopFabWaiting();
-    syncAndTrimFeed();
     if (state.diagnostics.length === 0 && Date.now() > chatLoadMuteUntil) {
       triggerFabSyncPulse(doc.getElementById('ark-term-fab'));
     }
     setTimeout(() => { if (isAlive()) syncStatusBars(); }, 80);
     if (state.isOpen) renderAll();
+    scheduleFeedSync([220, 650, 1400]);
   });
-  eventOn('mag_variable_initialized', () => {
-    if (!isAlive()) return;
-    syncAndTrimFeed();
-    syncChatBadge();
-    if (state.isOpen) renderAll();
+  ['mag_variable_initialized', 'mag_variable_initiailized'].forEach(evName => {
+    eventOn(evName, () => {
+      if (!isAlive()) return;
+      syncChatBadge();
+      scheduleFeedSync([220, 650, 1400]);
+    });
   });
   eventOn('ark_config_changed', () => {
     if (!isAlive()) return;
@@ -1319,6 +1338,7 @@ if (typeof eventOn === 'function') {
         if (ev === 'CHAT_CHANGED') {
           chatLoadMuteUntil = Date.now() + 1800;
           clearTimeout(diagToastTimer);
+          clearFeedSyncTimers();
           state.diagnostics = [];
           state.diagAutoJumped = false;
           state.wbLoaded = false;
@@ -1327,11 +1347,7 @@ if (typeof eventOn === 'function') {
           stopFabWaiting();
           syncChatBadge();
           setTimeout(() => { if (isAlive()) syncChatBadge(); }, 280);
-          setTimeout(() => {
-            if (!isAlive() || isGeneratingNow()) return;
-            syncAndTrimFeed();
-            if (state.isOpen) renderAll();
-          }, 400);
+          scheduleFeedSync([400, 1000]);
         }
         if (ev === 'MESSAGE_SWIPED' || ev === 'MESSAGE_DELETED') {
           setTimeout(() => {
