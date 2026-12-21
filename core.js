@@ -130,6 +130,19 @@ export function writeChatBadge(val) {
   return clean;
 }
 
+function getLatestAiMessageId() {
+  try {
+    const st = window.top?.SillyTavern || pWin.SillyTavern || window.SillyTavern;
+    const chat = st?.getContext?.()?.chat;
+    if (Array.isArray(chat) && chat.length) {
+      for (let i = chat.length - 1; i >= 0; i--) {
+        if (chat[i] && !chat[i].is_user) return i;
+      }
+    }
+  } catch {}
+  return typeof getLastMessageId === 'function' ? getLastMessageId() : null;
+}
+
 export function getLatestStatData() {
   try {
     if (typeof getLastMessageId === 'function' && typeof getVariables === 'function') {
@@ -310,11 +323,16 @@ function calcStaticDrawCount(msgId, rawFeed, drawnKeys) {
 }
 
 export function syncAndTrimFeed() {
-  if (syncingFeed) return;
+  if (syncingFeed) return false;
   syncingFeed = true;
   try {
-    const latest = getLatestStatData();
-    if (!latest.stat || !('任务清单' in latest.stat)) return;
+    const aiId = getLatestAiMessageId();
+    if (aiId === null || aiId === undefined || typeof getVariables !== 'function') return false;
+    const fullVars = getVariables({ type: 'message', message_id: aiId });
+    // 最新 AI 楼层尚未落盘时直接跳过，绝不回退修改旧楼层
+    if (!fullVars || !fullVars.stat_data || !('任务清单' in fullVars.stat_data)) return false;
+    const latest = { stat: fullVars.stat_data, msgId: aiId, fullVars };
+
     const needInitFeed = !Array.isArray(latest.stat['资讯']);
     if (needInitFeed) latest.stat = { ...latest.stat, 资讯: [] };
     const needInitSchema = Boolean(
@@ -513,6 +531,7 @@ export function syncAndTrimFeed() {
         replaceVariables(nextVars, { type: 'message', message_id: latest.msgId });
       } catch (e) { console.warn('[特勤处终端] 资讯同步写入失败:', e); }
     }
+    return true;
   } finally {
     syncingFeed = false;
   }
@@ -595,7 +614,7 @@ export async function loadWorldbookData() {
         }
 
         if (nm.includes('赤港资讯库')) {
-          content.split(/^---+$/m).forEach(b => {
+          content.split(/^---+[ \t]*$/m).forEach(b => {
             const t = b.trim();
             if (!t) return;
             const rawCh = (t.match(/渠道\s*[:：]\s*([^\r\n]+)/) || [])[1]?.trim();
@@ -699,6 +718,9 @@ export function auditMessage(msg) {
     }
     if (path === '/在场人员' && (!Array.isArray(v) || v.some(x => typeof x !== 'string'))) {
       add('warn', '在场人员格式错误', '/在场人员', '应为纯字符串数组。', '改为 ["姓名"]，独处写 []。', '/在场人员 必须为纯字符串数组。');
+    }
+    if (op === 'add' && path === '/任务清单/-' && (!v || typeof v.maj !== 'string' || !Array.isArray(v.task_list))) {
+      add('error', '新增大任务结构不全', path, '缺少 maj 名称或 task_list 数组。', '补全 maj、task_list 与 物证与线索 结构或重 Roll。', '新增 /任务清单/- 必须含 maj、立案定性、task_list 与 物证与线索。');
     }
     if (op === 'add' && path.endsWith('/物证与线索/-') && (!v || typeof v['物证名'] !== 'string' || typeof v['发现地点'] !== 'string' || typeof v['状态'] !== 'string')) {
       add('error', '新增物证缺字段', path, '缺少 物证名、发现地点 或 状态。', '在末尾 JSONPatch 补全三字段或让 AI 补写。', '新增物证必须含 物证名、发现地点、状态 三字段。');
