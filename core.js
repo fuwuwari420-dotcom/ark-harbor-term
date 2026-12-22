@@ -71,13 +71,14 @@ export function readChatMeta() {
         archive: Array.isArray(cv.$ark_feed_archive) ? cv.$ark_feed_archive.slice() : [],
         drawn: (cv.$ark_feed_drawn && typeof cv.$ark_feed_drawn === 'object') ? { ...cv.$ark_feed_drawn } : {},
         series: (cv.$ark_feed_series && typeof cv.$ark_feed_series === 'object') ? { ...cv.$ark_feed_series } : {},
+        swipeArchives: (cv.$ark_feed_swipe_arch && typeof cv.$ark_feed_swipe_arch === 'object') ? { ...cv.$ark_feed_swipe_arch } : {},
         lastDrawMsgId: lastMsg,
         lastDrawSwipeId: lastSwipe,
         lastMsgSwipes
       };
     }
   } catch {}
-  return { pins: [], archive: [], drawn: {}, series: {}, lastDrawMsgId: -1, lastDrawSwipeId: 0, lastMsgSwipes: [] };
+  return { pins: [], archive: [], drawn: {}, series: {}, swipeArchives: {}, lastDrawMsgId: -1, lastDrawSwipeId: 0, lastMsgSwipes: [] };
 }
 
 export function writeChatMeta(meta) {
@@ -87,6 +88,7 @@ export function writeChatMeta(meta) {
       $ark_feed_archive: meta.archive,
       $ark_feed_drawn: meta.drawn,
       $ark_feed_series: meta.series,
+      $ark_feed_swipe_arch: meta.swipeArchives || {},
       $ark_feed_last_msg: meta.lastDrawMsgId,
       $ark_feed_last_swipe: meta.lastDrawSwipeId,
       $ark_feed_last_swipes: meta.lastMsgSwipes
@@ -390,6 +392,7 @@ export function syncAndTrimFeed() {
       }
       rollbackSeries(meta.series, x => x.msgId > latest.msgId);
       meta.archive = meta.archive.filter(x => typeof x.archivedAt !== 'number' || x.archivedAt <= latest.msgId);
+      meta.swipeArchives = {};
       meta.lastDrawMsgId = latest.msgId;
       meta.lastDrawSwipeId = curSwipeId;
       meta.lastMsgSwipes = [curSwipeId];
@@ -401,9 +404,34 @@ export function syncAndTrimFeed() {
           if (getRecMsgId(v) === latest.msgId && getRecSwipeId(v) !== curSwipeId) delete meta.drawn[k];
         }
         rollbackSeries(meta.series, x => x.msgId === latest.msgId && (x.swipeId ?? 0) !== curSwipeId);
-        meta.archive = meta.archive.filter(x =>
-          !(typeof x.archivedAt === 'number' && x.archivedAt === latest.msgId && (x.archivedSwipe ?? 0) !== curSwipeId)
+
+        // 切离当前 swipe 前暂存其本楼层归档，切回时无损恢复
+        const prevKey = String(meta.lastDrawSwipeId);
+        const curKey = String(curSwipeId);
+        const prevArch = meta.archive.filter(x =>
+          typeof x.archivedAt === 'number' && x.archivedAt === latest.msgId && (x.archivedSwipe ?? 0) === meta.lastDrawSwipeId
         );
+        if (prevArch.length) meta.swipeArchives[prevKey] = prevArch;
+        else delete meta.swipeArchives[prevKey];
+
+        meta.archive = meta.archive.filter(x =>
+          !(typeof x.archivedAt === 'number' && x.archivedAt === latest.msgId)
+        );
+
+        const restored = Array.isArray(meta.swipeArchives[curKey]) ? meta.swipeArchives[curKey] : [];
+        if (restored.length) {
+          const existKeys = new Set([...rawKeys, ...meta.archive.map(itemKey)]);
+          for (let i = restored.length - 1; i >= 0; i--) {
+            const it = restored[i];
+            if (!it || !it['标题']) continue;
+            const k = itemKey(it);
+            if (!existKeys.has(k)) {
+              meta.archive.unshift(it);
+              existKeys.add(k);
+            }
+          }
+        }
+
         rawFeed.forEach(it => {
           const k = itemKey(it);
           const sItem = staticByKey.get(k);
@@ -444,6 +472,7 @@ export function syncAndTrimFeed() {
         }
       }
     } else if (latest.msgId !== null && meta.lastDrawMsgId < latest.msgId) {
+      meta.swipeArchives = {};
       meta.lastDrawMsgId = latest.msgId;
       meta.lastDrawSwipeId = curSwipeId;
       meta.lastMsgSwipes = [];
