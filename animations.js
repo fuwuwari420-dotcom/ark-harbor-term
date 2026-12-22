@@ -84,22 +84,16 @@ export const ANIMATIONS_CSS = `
   animation: arkDotsStep 1.8s steps(1) infinite;
 }
 
-/* ==================== 5. 统一平滑高度抽屉（大任务 / 子阶段 / 证物 / 字号）+ 证物依次滑入 ==================== */
+/* ==================== 5. 统一纯 GPU 平滑抽屉（大任务 / 子阶段 / 证物 / 字号）+ 证物依次滑入 ==================== */
 .ark-collapse {
   overflow: hidden;
   contain: layout style;
 }
 .ark-collapse-inner {
-  transition: opacity .24s cubic-bezier(.22, 1, .36, 1),
-              transform .28s cubic-bezier(.22, 1, .36, 1);
-  transform: translate3d(0, 0, 0);
   opacity: 1;
 }
 .ark-collapse.is-closed > .ark-collapse-inner {
   opacity: 0;
-  transform: translate3d(0, -5px, 0);
-  transition: opacity .16s cubic-bezier(.4, 0, .2, 1),
-              transform .20s cubic-bezier(.4, 0, .2, 1);
 }
 
 .ark-maj-head {
@@ -131,8 +125,10 @@ export const ANIMATIONS_CSS = `
 .ark-fold.is-open .ark-fold-caret { transform: rotate(0deg); }
 .ark-fold .ark-fold-body { padding: 9px 0 0; }
 
-#ark-term-shell .ark-case { transition: border-color .15s ease; }
-#ark-term-shell .ark-case:hover { border-color: var(--ark-anc-bd); }
+#ark-term-shell .ark-case { transition: border-top-color .15s ease; }
+#ark-term-shell .ark-case:hover { border-top-color: var(--ark-anc-bd); }
+#ark-term-shell .ark-case:hover > .ark-case-bg { border-right-color: var(--ark-anc-bd); }
+#ark-term-shell .ark-case:hover > .ark-case-bline { background: var(--ark-anc-bd); }
 #ark-term-shell .ark-act-row {
   border-left: 1px solid transparent;
   transition: padding-left .14s ease, border-color .14s ease;
@@ -298,13 +294,27 @@ export const ANIMATIONS_CSS = `
 .ark-enc-matrix i:nth-child(3) { animation: arkMatrix2 2.5s infinite reverse; }
 .ark-enc-matrix i:nth-child(4) { animation: arkMatrix1 1.9s infinite .4s; }
 
-/* 资讯 LOCK 上锁左内框微扫光 */
-@keyframes arkLockFlash {
-  0%   { box-shadow: inset 4px 0 0 var(--ark-sys, var(--ark-acc)), 0 0 12px var(--ark-anc-bd); }
-  100% { box-shadow: none; }
+/* 资讯 LOCK 上锁左内框微扫光（1:1 原版样式纯 GPU 实现） */
+@keyframes arkLockBar {
+  0%   { transform: scaleX(1); opacity: 1; }
+  100% { transform: scaleX(0); opacity: 0; }
 }
-#ark-term-shell .ark-feed.ark-lock-flash {
-  animation: arkLockFlash .42s ease-out;
+@keyframes arkLockGlow {
+  0%   { opacity: 1; }
+  100% { opacity: 0; }
+}
+#ark-term-shell .ark-feed.ark-lock-flash::before {
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px;
+  background: var(--ark-sys, var(--ark-acc));
+  transform-origin: left center; pointer-events: none; will-change: transform, opacity;
+  animation: arkLockBar .42s ease-out forwards;
+}
+#ark-term-shell .ark-feed.ark-lock-flash::after {
+  content: ""; position: absolute; top: -1px; right: -1px; bottom: -1px; left: -3px;
+  pointer-events: none;
+  box-shadow: 0 0 12px var(--ark-anc-bd);
+  will-change: opacity;
+  animation: arkLockGlow .42s ease-out forwards;
 }
 
 /* 资讯 LOCK 达上限：卡住左右快速震颤 + 透明底自动反色描边 */
@@ -358,68 +368,186 @@ export function renderSignalBarsHtml(ms, isOff) {
   return `<span class="ark-sig-bars ${lvl}"><i></i><i></i><i></i></span>`;
 }
 
+function cancelAnimList(list) {
+  if (!Array.isArray(list)) return;
+  list.forEach(a => { try { a.cancel(); } catch {} });
+}
+
+function collectFollowingSiblings(box, stopEl) {
+  const list = [];
+  let cur = box;
+  while (cur && cur !== stopEl && cur.parentElement) {
+    let sib = cur.nextElementSibling;
+    while (sib) {
+      if (
+        sib.tagName !== 'STYLE' && sib.tagName !== 'SCRIPT' &&
+        !sib.classList.contains('ark-case-bg') && !sib.classList.contains('ark-case-bline')
+      ) {
+        list.push(sib);
+      }
+      sib = sib.nextElementSibling;
+    }
+    cur = cur.parentElement;
+  }
+  return list;
+}
+
 export function toggleCollapse(box, open, opts = {}) {
   if (!box) return;
-  const parentBox = box.parentElement?.closest('.ark-collapse');
-  if (parentBox && !parentBox.classList.contains('is-closed')) {
-    if (parentBox._anim) {
-      try { parentBox._anim.cancel(); } catch {}
-      parentBox._anim = null;
-    }
-    if (parentBox.style.height && parentBox.style.height !== 'auto') {
-      parentBox.style.height = 'auto';
-    }
-  }
-
+  const body = box.closest('#arkTermBody');
+  const card = opts.card || null;
+  const bg = card ? card.querySelector(':scope > .ark-case-bg') : null;
+  const bline = card ? card.querySelector(':scope > .ark-case-bline') : null;
+  const inner = box.firstElementChild;
   const dur = open ? (opts.openMs || 280) : (opts.closeMs || 220);
   const ease = open ? 'cubic-bezier(.22, 1, .36, 1)' : 'cubic-bezier(.4, 0, .2, 1)';
   const animId = (box._animId || 0) + 1;
   box._animId = animId;
 
-  const curH = box.getBoundingClientRect().height;
-  if (box._anim) {
-    try { box._anim.cancel(); } catch {}
-    box._anim = null;
+  cancelAnimList(box._gpuAnims);
+  box._gpuAnims = [];
+  if (card) {
+    cancelAnimList(card._layerAnims);
+    card._layerAnims = [];
   }
 
+  const anims = [];
+  let master = null;
+  let masterEnd = -1;
+  const pushAnim = (el, kf, o, isCardLayer = false) => {
+    if (!el || typeof el.animate !== 'function') return null;
+    const a = el.animate(kf, o);
+    anims.push(a);
+    if (isCardLayer && card) card._layerAnims.push(a);
+    const end = (o.duration || 0) + (o.delay || 0);
+    if (end >= masterEnd) {
+      masterEnd = end;
+      master = a;
+    }
+    return a;
+  };
+
+  const sibs = collectFollowingSiblings(box, body);
+
   if (open) {
+    const beforeTops = sibs.map(el => el.getBoundingClientRect().top);
+    const cardH0 = card ? card.getBoundingClientRect().height : 0;
+
     box.classList.remove('is-closed');
     box.style.height = 'auto';
-    const targetH = box.scrollHeight;
-    if (Math.abs(targetH - curH) < 1 || typeof box.animate !== 'function') {
-      box.style.height = 'auto';
-      return;
+
+    const H = box.getBoundingClientRect().height;
+    if (H < 1 || typeof box.animate !== 'function') return;
+
+    const cardH1 = card ? card.getBoundingClientRect().height : 0;
+    const dCard = card ? Math.max(0, cardH1 - cardH0) : H;
+
+    const afterTops = sibs.map(el => el.getBoundingClientRect().top);
+    sibs.forEach((el, i) => {
+      const dy = beforeTops[i] - afterTops[i];
+      if (Math.abs(dy) >= 1) {
+        pushAnim(el, [
+          { transform: `translate3d(0, ${dy}px, 0)` },
+          { transform: 'translate3d(0, 0, 0)' }
+        ], { duration: dur, easing: ease });
+      }
+    });
+
+    if (bg && cardH1 > 1 && dCard >= 1) {
+      const s0 = Math.max(0.01, (cardH0 - 1) / (cardH1 - 1));
+      pushAnim(bg, [
+        { transform: `scaleY(${s0})` },
+        { transform: 'scaleY(1)' }
+      ], { duration: dur, easing: ease }, true);
     }
-    box.style.height = targetH + 'px';
-    const anim = box.animate(
-      [{ height: curH + 'px' }, { height: targetH + 'px' }],
-      { duration: dur, easing: ease }
-    );
-    box._anim = anim;
-    anim.onfinish = () => {
-      if (box._animId !== animId) return;
-      box._anim = null;
-      box.style.height = 'auto';
-    };
+    if (bline && dCard >= 1) {
+      pushAnim(bline, [
+        { transform: `translate3d(0, ${-dCard}px, 0)` },
+        { transform: 'translate3d(0, 0, 0)' }
+      ], { duration: dur, easing: ease }, true);
+    }
+
+    if (inner) {
+      pushAnim(inner, [
+        { transform: 'translate3d(0, -10px, 0)', opacity: 0 },
+        { transform: 'translate3d(0, 0, 0)', opacity: 1 }
+      ], { duration: dur, easing: ease });
+    }
+
+    if (opts.evList) {
+      Array.from(opts.evList.querySelectorAll('.ark-ev-row')).forEach((row, idx) => {
+        pushAnim(row, [
+          { transform: 'translate3d(-14px, 0, 0)', opacity: 0 },
+          { transform: 'translate3d(0, 0, 0)', opacity: 1 }
+        ], { duration: 240, delay: Math.min(idx * 35, 200), easing: ease, fill: 'backwards' });
+      });
+    }
+
+    box._gpuAnims = anims;
+    if (master) {
+      master.onfinish = () => {
+        if (box._animId !== animId) return;
+        box._gpuAnims = [];
+        if (card) card._layerAnims = [];
+      };
+    }
   } else {
-    box.classList.add('is-closed');
-    if (curH < 1 || typeof box.animate !== 'function') {
+    const H = box.getBoundingClientRect().height;
+    const cardH1 = card ? card.getBoundingClientRect().height : 0;
+    if (H < 1 || typeof box.animate !== 'function') {
+      box.classList.add('is-closed');
       box.style.height = '0px';
       opts.onCollapsed?.();
       return;
     }
-    box.style.height = '0px';
-    const anim = box.animate(
-      [{ height: curH + 'px' }, { height: '0px' }],
-      { duration: dur, easing: ease }
-    );
-    box._anim = anim;
-    anim.onfinish = () => {
-      if (box._animId !== animId) return;
-      box._anim = null;
+
+    sibs.forEach(el => {
+      pushAnim(el, [
+        { transform: 'translate3d(0, 0, 0)' },
+        { transform: `translate3d(0, ${-H}px, 0)` }
+      ], { duration: dur, easing: ease, fill: 'forwards' });
+    });
+
+    if (bg && cardH1 > 1) {
+      const s1 = Math.max(0.01, (cardH1 - H - 1) / (cardH1 - 1));
+      pushAnim(bg, [
+        { transform: 'scaleY(1)' },
+        { transform: `scaleY(${s1})` }
+      ], { duration: dur, easing: ease, fill: 'forwards' }, true);
+    }
+    if (bline) {
+      pushAnim(bline, [
+        { transform: 'translate3d(0, 0, 0)' },
+        { transform: `translate3d(0, ${-H}px, 0)` }
+      ], { duration: dur, easing: ease, fill: 'forwards' }, true);
+    }
+
+    if (inner) {
+      pushAnim(inner, [
+        { transform: 'translate3d(0, 0, 0)', opacity: 1 },
+        { transform: 'translate3d(0, -8px, 0)', opacity: 0 }
+      ], { duration: Math.round(dur * 0.55), easing: ease, fill: 'forwards' });
+    }
+
+    box._gpuAnims = anims;
+    if (master) {
+      master.onfinish = () => {
+        if (box._animId !== animId) return;
+        cancelAnimList(box._gpuAnims);
+        box._gpuAnims = [];
+        if (card) {
+          cancelAnimList(card._layerAnims);
+          card._layerAnims = [];
+        }
+        box.classList.add('is-closed');
+        box.style.height = '0px';
+        opts.onCollapsed?.();
+      };
+    } else {
+      box.classList.add('is-closed');
       box.style.height = '0px';
       opts.onCollapsed?.();
-    };
+    }
   }
 }
 
