@@ -2,6 +2,7 @@ import { pWin } from './themes.js';
 
 export const META_MARK = '$__META_EXTENSIBLE__$';
 export const FEED_MAX = 15;
+export const LOCK_MAX = 15;
 // 同系列两条之间的最小楼层差（3 = 至少隔开2轮对话后才可能抽到下一集）
 export const SERIES_GAP = 3;
 export const CHANNELS = ['内网通报', '官方公告', '新闻电台', '同城招聘', '网络论坛', '娱乐资讯', '暗网频道'];
@@ -100,6 +101,23 @@ export function writeChatMeta(meta) {
       insertOrAssignVariables(payload, { type: 'chat' });
     }
   } catch (e) { console.warn('[特勤处终端] 归档写入失败:', e); }
+}
+
+export function countActivePins(activeItems, pins) {
+  if (!Array.isArray(pins) || !pins.length) return 0;
+  const pinSet = new Set(pins);
+  if (!Array.isArray(activeItems)) return pinSet.size;
+  const seen = new Set();
+  let n = 0;
+  activeItems.forEach(it => {
+    if (!it || typeof it !== 'object' || !it['标题']) return;
+    const k = itemKey(it);
+    if (pinSet.has(k) && !seen.has(k)) {
+      seen.add(k);
+      n += 1;
+    }
+  });
+  return n;
 }
 
 export const DEFAULT_BADGE = 'PSB-87-5033';
@@ -488,14 +506,17 @@ export function syncAndTrimFeed() {
       }
     }
 
+    // 已锁定条目不计入 FEED_MAX 上限，仅对未锁定条目按 FIFO 自动归档
     const kept = rawFeed.slice();
-    if (kept.length > FEED_MAX && latest.msgId !== null) {
+    if (latest.msgId !== null) {
       const pinSet = new Set(meta.pins);
+      let unpinnedCount = kept.reduce((n, it) => n + (pinSet.has(itemKey(it)) ? 0 : 1), 0);
       const moved = [];
-      while (kept.length > FEED_MAX) {
+      while (unpinnedCount > FEED_MAX) {
         const dropIdx = kept.findIndex(it => !pinSet.has(itemKey(it)));
         if (dropIdx === -1) break;
         const removed = kept.splice(dropIdx, 1)[0];
+        unpinnedCount -= 1;
         moved.push({
           渠道: normalizeChannel(removed['渠道']),
           标题: removed['标题'],
@@ -537,18 +558,21 @@ export function syncAndTrimFeed() {
   }
 }
 
-export function toggleFeedPin(item) {
+export function toggleFeedPin(item, activeItems) {
   const meta = readChatMeta();
   const k = itemKey(item);
   const idx = meta.pins.indexOf(k);
   if (idx !== -1) {
     meta.pins.splice(idx, 1);
     writeChatMeta(meta);
-    return false;
+    return { ok: true, pinned: false };
+  }
+  if (countActivePins(activeItems, meta.pins) >= LOCK_MAX) {
+    return { ok: false, pinned: false, reason: 'limit' };
   }
   meta.pins.push(k);
   writeChatMeta(meta);
-  return true;
+  return { ok: true, pinned: true };
 }
 
 const getOrder = e => (typeof e?.position?.order === 'number' ? e.position.order : (e?.order ?? e?.insertion_order ?? -1));
