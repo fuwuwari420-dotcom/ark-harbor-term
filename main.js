@@ -4,12 +4,12 @@ import {
   META_MARK, FEED_MAX, LOCK_MAX, CHANNELS, CH_CLASS, esc, itemKey, popToast,
   readChatMeta, writeChatMeta, countActivePins, readChatBadge, writeChatBadge,
   getLatestStatData, getLatestNewFeedKeys, getLatestHeaderInfo,
-  syncAndTrimFeed, toggleFeedPin, loadWorldbookData, auditMessage
+  syncAndTrimFeed, loadWorldbookData, auditMessage
 } from './core.js';
 import {
   ANIM_SVG_DEFS, ANIMATIONS_CSS,
   getChannelIconHtml, renderSignalBarsHtml,
-  toggleCollapse, animateEvidenceRows, triggerLockShake,
+  toggleCollapse, triggerLockShake,
   scrambleRollText, setFabWaiting, triggerFabSyncPulse,
   createUtGlitchController
 } from './animations.js';
@@ -61,6 +61,17 @@ let diagToastTimer = null;
 let pingReqTimer = null;
 let feedSyncTimers = [];
 let chatLoadMuteUntil = Date.now() + 1800;
+let pendingPinMeta = null;
+let pinFlushTimer = null;
+
+function flushPendingPins() {
+  clearTimeout(pinFlushTimer);
+  pinFlushTimer = null;
+  if (!pendingPinMeta) return;
+  const m = pendingPinMeta;
+  pendingPinMeta = null;
+  writeChatMeta(m);
+}
 
 const isOffDuty = stat => /下班|休假/.test(String(stat?.['执勤状态'] || ''));
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
@@ -515,6 +526,7 @@ async function openTerminal() {
 }
 
 function closeTerminal(opts) {
+  flushPendingPins();
   utGlitch.revert();
   const body = doc.getElementById('arkTermBody');
   if (state.tab === 'settings' && body) state.settingsScrollTop = body.scrollTop;
@@ -607,7 +619,7 @@ function renderMissions(stat) {
       ? evs.map(ev => `<div class="ark-ev-row"><div class="ark-ev-top"><div class="ark-ev-name">${esc(ev['物证名'])}</div><span class="ark-tag ark-ev-status">${esc(ev['状态'] || '已收录')}</span></div><div class="ark-ev-loc">发现地点：${esc(ev['发现地点'] || '未知')}</div></div>`).join('')
       : '<div style="font-size:.78em;color:var(--ark-dim);padding-top:3px;">暂未提取物证或线索。</div>';
     const evHtml = `<div class="ark-ev-block${evCollapsed ? ' is-collapsed' : ''}"><button type="button" class="ark-ev-head" data-evkey="${esc(ck)}"><span>EVIDENCE &amp; CLUES // 物证与线索 (${evs.length})</span><span class="ark-caret">▼</span></button><div class="ark-collapse${evCollapsed ? ' is-closed' : ''}" style="height:${evCollapsed ? '0px' : 'auto'};"><div class="ark-ev-list">${evRowsHtml}</div></div></div>`;
-    return `<div class="ark-case${caseCollapsed ? ' is-collapsed' : ''}"><button type="button" class="ark-maj-head" data-casekey="${esc(ck)}"><span>${esc(c.maj)}</span><span class="ark-caret">▼</span></button><div class="ark-collapse${caseCollapsed ? ' is-closed' : ''}" style="height:${caseCollapsed ? '0px' : 'auto'};"><div class="ark-collapse-inner"><div class="ark-maj-deco">DIRECTIVE_${String(idx + 1).padStart(2, '0')} // SQUAD_07 · TRACKING</div><div class="ark-tas-wrap">${tHtml}</div>${evHtml}</div></div></div>`;
+    return `<div class="ark-case${caseCollapsed ? ' is-collapsed' : ''}"><i class="ark-case-bg"></i><i class="ark-case-bline"></i><button type="button" class="ark-maj-head" data-casekey="${esc(ck)}"><span>${esc(c.maj)}</span><span class="ark-caret">▼</span></button><div class="ark-collapse${caseCollapsed ? ' is-closed' : ''}" style="height:${caseCollapsed ? '0px' : 'auto'};"><div class="ark-collapse-inner"><div class="ark-maj-deco">DIRECTIVE_${String(idx + 1).padStart(2, '0')} // SQUAD_07 · TRACKING</div><div class="ark-tas-wrap">${tHtml}</div>${evHtml}</div></div></div>`;
   }).join('');
 }
 
@@ -638,6 +650,7 @@ function renderRedTicker(isRed) {
 }
 
 function renderWorldMain(stat, curMonth, latestObj) {
+  flushPendingPins();
   const meta = readChatMeta(), pinSet = new Set(meta.pins);
   const normCh = ch => (ch === '暗网悬赏' ? '暗网频道' : (ch === '街区论坛' ? '网络论坛' : ch));
   const newKeys = state.feedMode === 'active' ? getLatestNewFeedKeys(latestObj) : new Set();
@@ -676,16 +689,42 @@ function bindWorldEvents(container) {
     const it = state._feedView[parseInt(b.dataset.pinidx, 10)];
     if (!it) return;
     const curFeed = getLatestStatData().stat?.['资讯'];
-    const res = toggleFeedPin(it, curFeed);
-    if (!res.ok && res.reason === 'limit') {
+    const meta = pendingPinMeta || readChatMeta();
+    const k = itemKey(it);
+    const idx = meta.pins.indexOf(k);
+    const willPin = idx === -1;
+
+    if (willPin && countActivePins(curFeed, meta.pins) >= LOCK_MAX) {
       triggerLockShake(b);
       popToast('warning', `已达锁定上限（${LOCK_MAX}/${LOCK_MAX}），请先解锁其他资讯`);
       return;
     }
-    state.justPinnedKey = res.pinned ? itemKey(it) : null;
-    renderAll();
+
+    if (willPin) meta.pins.push(k);
+    else meta.pins.splice(idx, 1);
+    pendingPinMeta = meta;
+
+    const card = b.closest('.ark-feed');
+    b.classList.toggle('on', willPin);
+    b.innerHTML = willPin ? (SVG_LOCK + '<span>LOCKED</span>') : (SVG_UNLOCK + '<span>LOCK</span>');
+    if (card) {
+      card.classList.toggle('pinned', willPin);
+      clearTimeout(card._flashTimer);
+      card.classList.remove('ark-lock-flash');
+      if (willPin) {
+        void card.offsetWidth;
+        card.classList.add('ark-lock-flash');
+        card._flashTimer = setTimeout(() => card.classList.remove('ark-lock-flash'), 460);
+      }
+    }
+
+    clearTimeout(pinFlushTimer);
+    pinFlushTimer = setTimeout(() => {
+      if (isAlive()) flushPendingPins();
+    }, 460);
   }));
   container.querySelectorAll('[data-restore]').forEach(b => b.addEventListener('click', () => {
+    flushPendingPins();
     const item = state._feedView[parseInt(b.dataset.restore, 10)], cur = getLatestStatData();
     if (!item || !cur.stat || cur.msgId === null || typeof replaceVariables !== 'function') return;
     const meta = readChatMeta(), k = itemKey(item);
@@ -836,24 +875,26 @@ function renderAll() {
       if (willOpen) state.collapsedCases.delete(ck);
       else state.collapsedCases.add(ck);
       card?.classList.toggle('is-collapsed', !willOpen);
-      toggleCollapse(box, willOpen, { openMs: 320, closeMs: 250 });
+      toggleCollapse(box, willOpen, { card, openMs: 300, closeMs: 230 });
     });
   });
 
   body.querySelectorAll('.ark-tas-head').forEach(btn => {
     btn.addEventListener('click', () => {
       const tk = btn.dataset.taskey;
+      const card = btn.closest('.ark-case');
       const box = btn.nextElementSibling;
       const willOpen = state.collapsedTasks.has(tk);
       if (willOpen) state.collapsedTasks.delete(tk);
       else state.collapsedTasks.add(tk);
-      toggleCollapse(box, willOpen, { openMs: 240, closeMs: 200 });
+      toggleCollapse(box, willOpen, { card, openMs: 240, closeMs: 200 });
     });
   });
 
   body.querySelectorAll('.ark-ev-head').forEach(btn => {
     btn.addEventListener('click', () => {
       const ek = btn.dataset.evkey;
+      const card = btn.closest('.ark-case');
       const block = btn.closest('.ark-ev-block');
       const box = btn.nextElementSibling;
       const listEl = box?.querySelector('.ark-ev-list');
@@ -861,19 +902,7 @@ function renderAll() {
       if (willOpen) state.collapsedEvs.delete(ek);
       else state.collapsedEvs.add(ek);
       block?.classList.toggle('is-collapsed', !willOpen);
-
-      if (willOpen) {
-        animateEvidenceRows(listEl, true);
-        toggleCollapse(box, true, { openMs: 320 });
-      } else {
-        animateEvidenceRows(listEl, false);
-        toggleCollapse(box, false, {
-          closeMs: 240,
-          onCollapsed: () => {
-            listEl?.querySelectorAll('.ark-ev-row').forEach(r => r.classList.remove('ev-leave'));
-          }
-        });
-      }
+      toggleCollapse(box, willOpen, { card, evList: listEl, openMs: 300, closeMs: 230 });
     });
   });
 
@@ -1265,6 +1294,7 @@ function mount() {
   }, 8500);
 
   const cleanup = () => {
+    flushPendingPins();
     cancelTuck();
     clearFeedSyncTimers();
     clearTimeout(fabWaitFallbackTimer);
@@ -1394,6 +1424,9 @@ if (typeof eventOn === 'function') {
       if (stEvents[ev]) eventOn(stEvents[ev], () => {
         if (!isAlive()) return;
         if (ev === 'CHAT_CHANGED') {
+          clearTimeout(pinFlushTimer);
+          pinFlushTimer = null;
+          pendingPinMeta = null;
           chatLoadMuteUntil = Date.now() + 1800;
           clearTimeout(diagToastTimer);
           clearFeedSyncTimers();
