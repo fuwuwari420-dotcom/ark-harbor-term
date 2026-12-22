@@ -194,7 +194,7 @@ export const ANIMATIONS_CSS = `
 .ark-sig-bars.s1 i:nth-child(3) { opacity: .16; }
 .ark-sig-bars.s0 i { height: 2px !important; background: var(--ark-dim); opacity: .45; }
 
-/* ==================== 7. 资讯：7 大渠道图标动效 & 上锁扫光 ==================== */
+/* ==================== 7. 资讯：7 大渠道图标动效 & 上锁扫光 & 上限震颤 ==================== */
 .ark-ch-ico {
   display: inline-flex; align-items: center; justify-content: center;
   margin-right: 5px; flex-shrink: 0;
@@ -307,6 +307,23 @@ export const ANIMATIONS_CSS = `
   animation: arkLockFlash .42s ease-out;
 }
 
+/* 资讯 LOCK 达上限：透明底自动反色描边 + 卡住左右快速震颤 */
+@keyframes arkLockShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  15%      { transform: translate3d(-4px, 0, 0); }
+  30%      { transform: translate3d(4px, 0, 0); }
+  45%      { transform: translate3d(-3px, 0, 0); }
+  60%      { transform: translate3d(3px, 0, 0); }
+  75%      { transform: translate3d(-1.5px, 0, 0); }
+  90%      { transform: translate3d(1.5px, 0, 0); }
+}
+#ark-term-shell .ark-lock-btn.ark-lock-shake {
+  animation: arkLockShake .36s cubic-bezier(.36, .07, .19, .97);
+  border-color: var(--ark-inv-color, #ff3b30) !important;
+  color: var(--ark-inv-color, #ff3b30) !important;
+  font-weight: bold;
+}
+
 /* ==================== 8. UT 全局随机字词微故障 ==================== */
 .ark-ut-word-shift {
   display: inline-block;
@@ -339,6 +356,40 @@ export function getChannelIconHtml(ch) {
 export function renderSignalBarsHtml(ms, isOff) {
   const lvl = isOff ? 's0' : (ms < 180 ? 's3' : (ms < 600 ? 's2' : 's1'));
   return `<span class="ark-sig-bars ${lvl}"><i></i><i></i><i></i></span>`;
+}
+
+export function computeInvertedOutlineColor(vars) {
+  const parse = s => {
+    const m = String(s || '').replace('#', '').trim();
+    if (m.length === 3) {
+      return [parseInt(m[0] + m[0], 16), parseInt(m[1] + m[1], 16), parseInt(m[2] + m[2], 16)];
+    }
+    return m.length === 6
+      ? [parseInt(m.slice(0, 2), 16), parseInt(m.slice(2, 4), 16), parseInt(m.slice(4, 6), 16)]
+      : [10, 10, 10];
+  };
+  const lum = rgb => (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
+  const toHex = rgb => '#' + rgb.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+  const bg = parse(vars?.['--ark-bg']);
+  const acc = parse(vars?.['--ark-sys'] || vars?.['--ark-acc']);
+  let inv = [255 - acc[0], 255 - acc[1], 255 - acc[2]];
+  const bgL = lum(bg), invL = lum(inv);
+  if (Math.abs(bgL - invL) < 0.35) {
+    const target = bgL < 0.5 ? [255, 255, 255] : [0, 0, 0];
+    inv = inv.map((c, i) => c * 0.45 + target[i] * 0.55);
+  }
+  return toHex(inv);
+}
+
+export function triggerLockShake(btn) {
+  if (!btn) return;
+  btn.classList.remove('ark-lock-shake');
+  void btn.offsetWidth;
+  btn.classList.add('ark-lock-shake');
+  clearTimeout(btn._shakeTimer);
+  btn._shakeTimer = setTimeout(() => {
+    if (btn.isConnected) btn.classList.remove('ark-lock-shake');
+  }, 420);
 }
 
 export function toggleCollapse(box, open, opts = {}) {
