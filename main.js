@@ -1,14 +1,15 @@
 import { THEMES, getThemeGroup, detectTone, loadCfg, saveCfg } from './themes.js';
 import { TERMINAL_CSS } from './styles.js';
 import {
-  META_MARK, FEED_MAX, CHANNELS, CH_CLASS, esc, itemKey, popToast,
-  readChatMeta, writeChatMeta, readChatBadge, writeChatBadge,
+  META_MARK, FEED_MAX, LOCK_MAX, CHANNELS, CH_CLASS, esc, itemKey, popToast,
+  readChatMeta, writeChatMeta, countActivePins, readChatBadge, writeChatBadge,
   getLatestStatData, getLatestNewFeedKeys, getLatestHeaderInfo,
   syncAndTrimFeed, toggleFeedPin, loadWorldbookData, auditMessage
 } from './core.js';
 import {
   ANIM_SVG_DEFS, ANIMATIONS_CSS,
   getChannelIconHtml, renderSignalBarsHtml,
+  computeInvertedOutlineColor, triggerLockShake,
   toggleCollapse, animateEvidenceRows,
   scrambleRollText, setFabWaiting, triggerFabSyncPulse,
   createUtGlitchController
@@ -305,6 +306,7 @@ function applyThemeAndFont() {
   if (sh) {
     sh.style.removeProperty('--ark-sys');
     for (const k in t) sh.style.setProperty(k, t[k]);
+    sh.style.setProperty('--ark-inv-color', computeInvertedOutlineColor(t));
     sh.dataset.tone = detectTone(t);
     sh.style.fontSize = (Number(cfg.termFontSize) || 14) + 'px';
   }
@@ -647,7 +649,7 @@ function renderWorldMain(stat, curMonth, latestObj) {
       : `<button class="ark-lock-btn${p ? ' on' : ''}" data-pinidx="${idx}">${p ? SVG_LOCK + '<span>LOCKED</span>' : SVG_UNLOCK + '<span>LOCK</span>'}</button>`;
     const flashCls = (flashKey && flashKey === k) ? ' ark-lock-flash' : '';
     return `<div class="ark-feed${p ? ' pinned' : ''}${flashCls}"><div class="ark-feed-head"><div><span class="ch-tag ${chCls}">${ico}${esc(it['渠道'])}</span></div><div>${act}</div></div><div style="color:var(--ark-hi);font-weight:bold;font-size:.9em;margin-bottom:4px;">${esc(it['标题'])}</div><div style="font-size:.82em;line-height:1.55;color:var(--ark-txt);">${esc(it['内容'])}</div></div>`;
-  }).join('') : `<div class="ark-empty">${state.feedMode === 'archive' ? `暂无归档（动态资讯超 ${FEED_MAX} 条后，最早未锁定条目自动移入此处）。` : '当前频道暂无资讯。'}</div>`;
+  }).join('') : `<div class="ark-empty">${state.feedMode === 'archive' ? `暂无归档（未锁定动态资讯超 ${FEED_MAX} 条后，最早条目自动移入此处）。` : '当前频道暂无资讯。'}</div>`;
   return modeBar + chips + cards;
 }
 
@@ -657,16 +659,26 @@ function bindWorldEvents(container) {
   container.querySelectorAll('[data-fch]').forEach(b => b.addEventListener('click', () => { state.feedChannel = b.dataset.fch; renderAll(); }));
   container.querySelectorAll('[data-pinidx]').forEach(b => b.addEventListener('click', () => {
     const it = state._feedView[parseInt(b.dataset.pinidx, 10)];
-    if (it) {
-      const pinnedNow = toggleFeedPin(it);
-      state.justPinnedKey = pinnedNow ? itemKey(it) : null;
-      renderAll();
+    if (!it) return;
+    const activeItems = getLatestStatData().stat?.['资讯'];
+    const res = toggleFeedPin(it, activeItems);
+    if (!res.ok && res.reason === 'limit') {
+      triggerLockShake(b);
+      popToast('warning', `已达锁定上限（${LOCK_MAX}/${LOCK_MAX}），请先解锁其他资讯`);
+      return;
     }
+    state.justPinnedKey = res.pinned ? itemKey(it) : null;
+    renderAll();
   }));
   container.querySelectorAll('[data-restore]').forEach(b => b.addEventListener('click', () => {
     const item = state._feedView[parseInt(b.dataset.restore, 10)], cur = getLatestStatData();
     if (!item || !cur.stat || cur.msgId === null || typeof replaceVariables !== 'function') return;
     const meta = readChatMeta(), k = itemKey(item);
+    if (!meta.pins.includes(k) && countActivePins(cur.stat['资讯'], meta.pins) >= LOCK_MAX) {
+      triggerLockShake(b);
+      popToast('warning', `已达锁定上限（${LOCK_MAX}/${LOCK_MAX}），请先解锁其他资讯`);
+      return;
+    }
     if (!meta.pins.includes(k)) meta.pins.push(k);
     meta.archive = meta.archive.filter(x => itemKey(x) !== k);
     writeChatMeta(meta);
