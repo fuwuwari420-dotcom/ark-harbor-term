@@ -9,7 +9,7 @@ import {
 import {
   ANIM_SVG_DEFS, ANIMATIONS_CSS,
   getChannelIconHtml, renderSignalBarsHtml,
-  computeInvertedOutlineColor, triggerLockShake,
+  computeInvertedOutlineColor, triggerLockFlash, triggerLockShake,
   toggleCollapse, animateEvidenceRows,
   scrambleRollText, setFabWaiting, triggerFabSyncPulse,
   createUtGlitchController
@@ -638,17 +638,13 @@ function renderWorldMain(stat, curMonth, latestObj) {
   const list = sourceList.filter(it => state.feedChannel === 'all' || it['渠道'] === state.feedChannel);
   state._feedView = list;
 
-  const flashKey = state.justPinnedKey;
-  state.justPinnedKey = null;
-
   const cards = list.length ? list.map((it, idx) => {
     const k = itemKey(it), p = pinSet.has(k), chCls = CH_CLASS[it['渠道']] || 'ch-forum';
     const ico = (state.feedMode === 'active' && newKeys.has(k)) ? getChannelIconHtml(it['渠道']) : '';
     const act = state.feedMode === 'archive'
       ? `<button class="ark-lock-btn" data-restore="${idx}">恢复并锁定</button>`
       : `<button class="ark-lock-btn${p ? ' on' : ''}" data-pinidx="${idx}">${p ? SVG_LOCK + '<span>LOCKED</span>' : SVG_UNLOCK + '<span>LOCK</span>'}</button>`;
-    const flashCls = (flashKey && flashKey === k) ? ' ark-lock-flash' : '';
-    return `<div class="ark-feed${p ? ' pinned' : ''}${flashCls}"><div class="ark-feed-head"><div><span class="ch-tag ${chCls}">${ico}${esc(it['渠道'])}</span></div><div>${act}</div></div><div style="color:var(--ark-hi);font-weight:bold;font-size:.9em;margin-bottom:4px;">${esc(it['标题'])}</div><div style="font-size:.82em;line-height:1.55;color:var(--ark-txt);">${esc(it['内容'])}</div></div>`;
+    return `<div class="ark-feed${p ? ' pinned' : ''}" data-fkey="${esc(k)}"><div class="ark-feed-head"><div><span class="ch-tag ${chCls}">${ico}${esc(it['渠道'])}</span></div><div>${act}</div></div><div style="color:var(--ark-hi);font-weight:bold;font-size:.9em;margin-bottom:4px;">${esc(it['标题'])}</div><div style="font-size:.82em;line-height:1.55;color:var(--ark-txt);">${esc(it['内容'])}</div></div>`;
   }).join('') : `<div class="ark-empty">${state.feedMode === 'archive' ? `暂无归档（未锁定动态资讯超 ${FEED_MAX} 条后，最早条目自动移入此处）。` : '当前频道暂无资讯。'}</div>`;
   return modeBar + chips + cards;
 }
@@ -784,6 +780,12 @@ function renderAll() {
     main.innerHTML = renderWorldMain(stat, curMonth, latestObj);
     body.scrollTop = prevTab === 'world' ? prevScroll : 0;
     bindWorldEvents(main);
+    if (state.justPinnedKey) {
+      const fk = state.justPinnedKey;
+      state.justPinnedKey = null;
+      const targetCard = Array.from(main.querySelectorAll('.ark-feed')).find(el => el.dataset.fkey === fk);
+      if (targetCard) triggerLockFlash(targetCard);
+    }
     return;
   }
 
