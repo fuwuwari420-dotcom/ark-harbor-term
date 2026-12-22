@@ -298,27 +298,37 @@ export const ANIMATIONS_CSS = `
 .ark-enc-matrix i:nth-child(3) { animation: arkMatrix2 2.5s infinite reverse; }
 .ark-enc-matrix i:nth-child(4) { animation: arkMatrix1 1.9s infinite .4s; }
 
-/* 资讯 LOCK 上锁左内框微扫光 */
+/* 资讯 LOCK 上锁左内框扫光 + 按钮轻弹 */
 @keyframes arkLockFlash {
-  0%   { box-shadow: inset 4px 0 0 var(--ark-sys, var(--ark-acc)), 0 0 12px var(--ark-anc-bd); }
-  100% { box-shadow: none; }
+  0%   { box-shadow: inset 4px 0 0 var(--ark-sys, var(--ark-acc)), 0 0 14px var(--ark-anc-bd); }
+  24%  { box-shadow: inset 4px 0 0 var(--ark-sys, var(--ark-acc)), 0 0 14px var(--ark-anc-bd); }
+  100% { box-shadow: inset 0 0 0 transparent, 0 0 0 transparent; }
+}
+@keyframes arkLockPop {
+  0%   { transform: scale3d(0.92, 0.92, 1); }
+  45%  { transform: scale3d(1.08, 1.08, 1); }
+  75%  { transform: scale3d(0.98, 0.98, 1); }
+  100% { transform: scale3d(1, 1, 1); }
 }
 #ark-term-shell .ark-feed.ark-lock-flash {
-  animation: arkLockFlash .42s ease-out;
+  animation: arkLockFlash .62s cubic-bezier(.22, 1, .36, 1);
+}
+#ark-term-shell .ark-feed.ark-lock-flash .ark-lock-btn {
+  animation: arkLockPop .34s cubic-bezier(.22, 1, .36, 1);
 }
 
 /* 资讯 LOCK 达上限：透明底自动反色描边 + 卡住左右快速震颤 */
 @keyframes arkLockShake {
   0%, 100% { transform: translate3d(0, 0, 0); }
-  15%      { transform: translate3d(-4px, 0, 0); }
-  30%      { transform: translate3d(4px, 0, 0); }
-  45%      { transform: translate3d(-3px, 0, 0); }
-  60%      { transform: translate3d(3px, 0, 0); }
-  75%      { transform: translate3d(-1.5px, 0, 0); }
-  90%      { transform: translate3d(1.5px, 0, 0); }
+  12%      { transform: translate3d(-5px, 0, 0); }
+  26%      { transform: translate3d(5px, 0, 0); }
+  40%      { transform: translate3d(-4px, 0, 0); }
+  54%      { transform: translate3d(4px, 0, 0); }
+  68%      { transform: translate3d(-2.5px, 0, 0); }
+  82%      { transform: translate3d(2px, 0, 0); }
 }
 #ark-term-shell .ark-lock-btn.ark-lock-shake {
-  animation: arkLockShake .36s cubic-bezier(.36, .07, .19, .97);
+  animation: arkLockShake .48s cubic-bezier(.36, .07, .19, .97);
   border-color: var(--ark-inv-color, #ff3b30) !important;
   color: var(--ark-inv-color, #ff3b30) !important;
   font-weight: bold;
@@ -381,15 +391,32 @@ export function computeInvertedOutlineColor(vars) {
   return toHex(inv);
 }
 
+export function triggerLockFlash(card) {
+  if (!card) return;
+  const win = card.ownerDocument?.defaultView || window;
+  card.classList.remove('ark-lock-flash');
+  win.requestAnimationFrame(() => {
+    if (!card.isConnected) return;
+    card.classList.add('ark-lock-flash');
+    clearTimeout(card._flashTimer);
+    card._flashTimer = setTimeout(() => {
+      if (card.isConnected) card.classList.remove('ark-lock-flash');
+    }, 680);
+  });
+}
+
 export function triggerLockShake(btn) {
   if (!btn) return;
+  const win = btn.ownerDocument?.defaultView || window;
   btn.classList.remove('ark-lock-shake');
-  void btn.offsetWidth;
-  btn.classList.add('ark-lock-shake');
-  clearTimeout(btn._shakeTimer);
-  btn._shakeTimer = setTimeout(() => {
-    if (btn.isConnected) btn.classList.remove('ark-lock-shake');
-  }, 420);
+  win.requestAnimationFrame(() => {
+    if (!btn.isConnected) return;
+    btn.classList.add('ark-lock-shake');
+    clearTimeout(btn._shakeTimer);
+    btn._shakeTimer = setTimeout(() => {
+      if (btn.isConnected) btn.classList.remove('ark-lock-shake');
+    }, 540);
+  });
 }
 
 export function toggleCollapse(box, open, opts = {}) {
