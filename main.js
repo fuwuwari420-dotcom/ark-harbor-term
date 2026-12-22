@@ -63,6 +63,8 @@ let feedSyncTimers = [];
 let chatLoadMuteUntil = Date.now() + 1800;
 let pendingPinMeta = null;
 let pinFlushTimer = null;
+let charRenderTimer = null;
+let statusSyncTimer = null;
 
 function flushPendingPins() {
   clearTimeout(pinFlushTimer);
@@ -71,6 +73,14 @@ function flushPendingPins() {
   const m = pendingPinMeta;
   pendingPinMeta = null;
   writeChatMeta(m);
+}
+
+function scheduleStatusBarSync(ms = 120) {
+  clearTimeout(statusSyncTimer);
+  statusSyncTimer = setTimeout(() => {
+    statusSyncTimer = null;
+    if (isAlive()) syncStatusBars();
+  }, ms);
 }
 
 const isOffDuty = stat => /下班|休假/.test(String(stat?.['执勤状态'] || ''));
@@ -271,6 +281,17 @@ function saveFloatPos(left, top) {
   try { topWin.localStorage.setItem(FLOAT_POS_KEY, JSON.stringify({ left, top })); } catch {}
 }
 
+function saveCurrentFloatGeom() {
+  if (loadCfg().viewMode !== 'float') return;
+  const sh = doc.getElementById('ark-term-shell');
+  const rect = sh?.getBoundingClientRect();
+  if (sh && rect?.width > 0 && rect?.height > 0) {
+    saveFloatSize(sh.offsetWidth || rect.width, sh.offsetHeight || rect.height);
+    const vp = getViewport();
+    saveFloatPos(rect.left - vp.left, rect.top - vp.top);
+  }
+}
+
 function getRecentStatusMinId() {
   try {
     if (typeof getLastMessageId !== 'function') return -1;
@@ -345,7 +366,7 @@ function applyThemeAndFont() {
     else fab.style.removeProperty('--ark-sys');
   }
   syncStatusBars();
-  setTimeout(() => { if (isAlive()) syncStatusBars(); }, 80);
+  scheduleStatusBarSync(80);
 }
 
 function applyViewMode(mode, anchorRect = null) {
@@ -530,16 +551,7 @@ function closeTerminal(opts) {
   utGlitch.revert();
   const body = doc.getElementById('arkTermBody');
   if (state.tab === 'settings' && body) state.settingsScrollTop = body.scrollTop;
-  const cfg = loadCfg();
-  if (cfg.viewMode === 'float' && !state._skipFloatSaveOnClose) {
-    const shell = doc.getElementById('ark-term-shell');
-    const rect = shell?.getBoundingClientRect();
-    if (shell && rect?.width > 0 && rect?.height > 0) {
-      saveFloatSize(shell.offsetWidth || rect.width, shell.offsetHeight || rect.height);
-      const vp = getViewport();
-      saveFloatPos(rect.left - vp.left, rect.top - vp.top);
-    }
-  }
+  if (!state._skipFloatSaveOnClose) saveCurrentFloatGeom();
   state._skipFloatSaveOnClose = false;
   state.isOpen = false; skipBoot();
   doc.getElementById('ark-term-mask')?.classList.remove('open');
@@ -916,9 +928,9 @@ function renderAll() {
     else popToast('info', '当前加载器不支持热更新检测');
   });
 
-  doc.getElementById('arkVC')?.addEventListener('click', () => { cfg.viewMode = 'center'; applyViewMode('center'); commitCfg(cfg); });
+  doc.getElementById('arkVC')?.addEventListener('click', () => { saveCurrentFloatGeom(); cfg.viewMode = 'center'; applyViewMode('center'); commitCfg(cfg); });
   doc.getElementById('arkVF')?.addEventListener('click', () => { cfg.viewMode = 'float'; applyViewMode('float'); commitCfg(cfg); });
-  doc.getElementById('arkVFull')?.addEventListener('click', () => { cfg.viewMode = 'full'; applyViewMode('full'); commitCfg(cfg); });
+  doc.getElementById('arkVFull')?.addEventListener('click', () => { saveCurrentFloatGeom(); cfg.viewMode = 'full'; applyViewMode('full'); commitCfg(cfg); });
   doc.getElementById('arkM5')?.addEventListener('click', () => { cfg.navMode = 5; commitCfg(cfg); });
   doc.getElementById('arkM4')?.addEventListener('click', () => { cfg.navMode = 4; commitCfg(cfg); });
 
@@ -1112,8 +1124,12 @@ function mount() {
     const atCorner = (nearTop || nearBottom) && (nearLeft || nearRight);
     if (!atCorner) {
       sh.classList.remove('ark-corner-preview');
-      sh.style.left = clamp(layoutLeft, 0, Math.max(0, vp.vw - layoutW)) + 'px';
-      sh.style.top = clamp(layoutTop, 0, Math.max(0, vp.vh - layoutH)) + 'px';
+      const finalLeft = clamp(layoutLeft, 0, Math.max(0, vp.vw - layoutW));
+      const finalTop = clamp(layoutTop, 0, Math.max(0, vp.vh - layoutH));
+      sh.style.left = finalLeft + 'px';
+      sh.style.top = finalTop + 'px';
+      saveFloatPos(finalLeft, finalTop);
+      saveFloatSize(layoutW, layoutH);
       return;
     }
 
@@ -1167,8 +1183,7 @@ function mount() {
   });
   const finishFloatResize = () => {
     if (!wr) return;
-    const rect = sh.getBoundingClientRect();
-    saveFloatSize(sh.offsetWidth || rect.width, sh.offsetHeight || rect.height);
+    saveCurrentFloatGeom();
     wr = null;
   };
   grip?.addEventListener('pointerup', finishFloatResize);
@@ -1224,7 +1239,7 @@ function mount() {
   let start = null, dragged = false, thresh = 6;
   fab.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    state._openFromTucked = fab.getAttribute('data-tucked') === '1';
+    state._openFromTucked = !state.isOpen && fab.getAttribute('data-tucked') === '1';
     state._tuckedBallRect = state._openFromTucked ? fab.getBoundingClientRect() : null;
     cancelTuck();
     thresh = e.pointerType === 'mouse' ? 3 : 5;
@@ -1265,7 +1280,8 @@ function mount() {
   fab.addEventListener('pointercancel', endDrag);
   fab.addEventListener('click', () => {
     if (dragged) { dragged = false; return; }
-    openTerminal();
+    if (state.isOpen) closeTerminal();
+    else openTerminal();
   });
 
   const onStopAction = e => {
@@ -1301,6 +1317,8 @@ function mount() {
     clearInterval(fabWaitWatchTimer);
     clearTimeout(diagToastTimer);
     clearTimeout(pingReqTimer);
+    clearTimeout(charRenderTimer);
+    clearTimeout(statusSyncTimer);
     clearInterval(pingTimer);
     clearInterval(utInterval);
     utGlitch.revert();
@@ -1368,7 +1386,7 @@ if (typeof eventOn === 'function') {
     if (state.diagnostics.length === 0 && Date.now() > chatLoadMuteUntil) {
       triggerFabSyncPulse(doc.getElementById('ark-term-fab'));
     }
-    setTimeout(() => { if (isAlive()) syncStatusBars(); }, 80);
+    scheduleStatusBarSync(80);
     if (state.isOpen) renderAll();
     scheduleFeedSync([220, 650, 1400]);
   });
@@ -1423,10 +1441,23 @@ if (typeof eventOn === 'function') {
     ['CHAT_CHANGED', 'MESSAGE_SWIPED', 'MESSAGE_DELETED', 'MESSAGE_EDITED', 'CHARACTER_MESSAGE_RENDERED'].forEach(ev => {
       if (stEvents[ev]) eventOn(stEvents[ev], () => {
         if (!isAlive()) return;
+        if (ev === 'CHARACTER_MESSAGE_RENDERED') {
+          clearTimeout(charRenderTimer);
+          charRenderTimer = setTimeout(() => {
+            charRenderTimer = null;
+            if (!isAlive()) return;
+            updateAlerts();
+            syncStatusBars();
+            if (state.isOpen) renderAll();
+          }, 160);
+          return;
+        }
         if (ev === 'CHAT_CHANGED') {
           clearTimeout(pinFlushTimer);
           pinFlushTimer = null;
           pendingPinMeta = null;
+          clearTimeout(charRenderTimer);
+          charRenderTimer = null;
           chatLoadMuteUntil = Date.now() + 1800;
           clearTimeout(diagToastTimer);
           clearFeedSyncTimers();
@@ -1455,7 +1486,7 @@ if (typeof eventOn === 'function') {
           }, 80);
         }
         updateAlerts();
-        setTimeout(() => { if (isAlive()) syncStatusBars(); }, 120);
+        scheduleStatusBarSync(120);
         if (state.isOpen) renderAll();
       });
     });
